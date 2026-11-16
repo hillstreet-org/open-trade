@@ -34,8 +34,8 @@ RUN pip install --no-cache-dir \
 
 # --- runtime ----------------------------------------------------------------
 RUN useradd --create-home --uid 10001 appuser \
-    && mkdir -p /app/var/state \
-    && chown -R appuser:appuser /app
+    && mkdir -p /app/var/state /data/state \
+    && chown -R appuser:appuser /app /data
 
 USER appuser
 
