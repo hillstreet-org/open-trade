@@ -114,9 +114,9 @@ jobs:
             dockerfile: apps/web/Dockerfile
             suffix: "-web"
     outputs:
-      api_digest: ${{ steps.build.outputs.digest }}
-      worker_digest: ${{ steps.build.outputs.digest }}
-      web_digest: ${{ steps.build.outputs.digest }}
+      # A matrix job cannot publish per-component outputs (every leg would
+      # overwrite the same keys), so digests travel as an artifact instead.
+      version: ${{ needs.meta.outputs.version }}
     steps:
       - uses: actions/checkout@v4
 
@@ -161,6 +161,8 @@ jobs:
 
       - name: Record digest
         run: |
+          mkdir -p digests
+          echo "${{ steps.build.outputs.digest }}" > "digests/${{ matrix.component }}.digest"
           {
             echo "### ${{ matrix.component }}"
             echo "- digest: \`${{ steps.build.outputs.digest }}\`"
@@ -169,6 +171,13 @@ jobs:
             echo "${{ steps.meta.outputs.tags }}"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.component }}
+          path: digests/${{ matrix.component }}.digest
+          retention-days: 7
 
   # ---------------------------------------------------------------------------
   # 3. Point each Railway service at the digest that was just published, then
@@ -195,6 +204,14 @@ jobs:
           else
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Download digests
+        if: steps.gate.outputs.enabled == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
 
       - name: Deploy published digests
         if: steps.gate.outputs.enabled == 'true'
@@ -249,5 +266,6 @@ jobs:
             echo "- api digest: \`${{ needs.build.outputs.api_digest }}\`"
             echo "- worker digest: \`${{ needs.build.outputs.worker_digest }}\`"
             echo "- web digest: \`${{ needs.build.outputs.web_digest }}\`"
+            echo "- digests: see the digest-* artifacts"
             echo "- deployed: \`${{ steps.gate.outputs.enabled }}\`"
           } >> "$GITHUB_STEP_SUMMARY"

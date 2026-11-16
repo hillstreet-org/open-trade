@@ -26,10 +26,25 @@ TOKEN = os.environ["RAILWAY_TOKEN"]
 ENVIRONMENT_ID = os.environ["RAILWAY_ENVIRONMENT_ID"]
 
 SERVICES = [
-    ("api", os.environ["SVC_API"], os.environ["DIGEST_API"], "hillstreet/open-trade"),
-    ("worker", os.environ["SVC_WORKER"], os.environ["DIGEST_WORKER"], "hillstreet/open-trade"),
-    ("web", os.environ["SVC_WEB"], os.environ["DIGEST_WEB"], "hillstreet/open-trade"),
+    ("api", os.environ["SVC_API"], "hillstreet/open-trade"),
+    ("worker", os.environ["SVC_WORKER"], "hillstreet/open-trade"),
+    ("web", os.environ["SVC_WEB"], "hillstreet/open-trade"),
 ]
+
+
+def digest_for(component: str) -> str:
+    """Read the digest the build job wrote for this component.
+
+    A matrix job cannot publish per-component outputs, so each leg uploads
+    ``digests/<component>.digest`` and the deploy job downloads them all.
+    """
+    path = os.path.join("digests", f"{component}.digest")
+    if os.path.exists(path):
+        value = open(path).read().strip()
+        if value:
+            return value
+    # Fall back to an explicit env var if one was supplied.
+    return os.environ.get(f"DIGEST_{component.upper()}", "").strip()
 
 
 def gql(query: str, variables: dict | None = None) -> dict:
@@ -40,6 +55,10 @@ def gql(query: str, variables: dict | None = None) -> dict:
         headers={
             "Content-Type": "application/json",
             "Authorization": f"Bearer {TOKEN}",
+            # Railway sits behind Cloudflare, which rejects the default
+            # urllib User-Agent with error 1010.
+            "User-Agent": "open-trade-ci/1.0 (+https://github.com/hillstreet-ph/open-trade)",
+            "Accept": "application/json",
         },
         method="POST",
     )
@@ -90,7 +109,8 @@ def wait_for(service_id: str, label: str, timeout_s: int = 900) -> str:
 
 def main() -> int:
     failures: list[str] = []
-    for label, service_id, digest, repo in SERVICES:
+    for label, service_id, repo in SERVICES:
+        digest = digest_for(label)
         if not digest:
             print(f"[{label}] no digest produced — skipping")
             failures.append(f"{label}: no digest")
