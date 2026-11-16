@@ -148,7 +148,7 @@ jobs:
             type=raw,value=latest,enable=${{ needs.meta.outputs.is_release == 'true' }}
 
       - name: Build and push
-        id: ${{ matrix.component }}
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -169,7 +169,7 @@ jobs:
         run: |
           {
             echo "### ${{ matrix.component }}"
-            echo "- digest: \`${{ steps[matrix.component].outputs.digest }}\`"
+            echo "- digest: \`${{ steps.build.outputs.digest }}\`"
             echo "- tags:"
             echo '```'
             echo "${{ steps.meta.outputs.tags }}"
