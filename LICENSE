@@ -19,13 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-ADDITIONAL NOTICE — SIMULATION ONLY
-
-This software is a paper-trading simulator. It does not connect to any exchange
-order book, does not hold funds, and does not execute real trades. All balances,
-positions, orders, fills and performance figures it produces are simulated and
-must be labelled as such wherever they are displayed. Nothing in this software
-constitutes investment advice or a recommendation to buy or sell any asset.

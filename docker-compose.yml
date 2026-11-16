@@ -1,86 +1,51 @@
-# Open Trade — local development stack
-# Mirrors the Railway topology: dashboard, api, worker, postgres.
-# Every value here is a LOCAL default. Never reuse these in production.
-
-name: open-trade
-
 services:
-  postgres:
+  db:
     image: postgres:16-alpine
-    restart: unless-stopped
     environment:
       POSTGRES_USER: open_trade
-      POSTGRES_PASSWORD: change-me
+      POSTGRES_PASSWORD: open_trade
       POSTGRES_DB: open_trade
     ports:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U open_trade -d open_trade"]
-      interval: 10s
+      test: ["CMD-SHELL", "pg_isready -U open_trade"]
+      interval: 5s
       timeout: 5s
-      retries: 5
-      start_period: 20s
+      retries: 10
 
   api:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
-    restart: unless-stopped
-    depends_on:
-      postgres:
-        condition: service_healthy
     environment:
-      OPEN_TRADE_ENVIRONMENT: development
-      OPEN_TRADE_DATABASE_URL: postgresql+psycopg://open_trade:change-me@postgres:5432/open_trade
-      OPEN_TRADE_JWT_SECRET: local-dev-only-not-a-production-secret
+      OPEN_TRADE_DATABASE_URL: postgresql+psycopg://open_trade:open_trade@db:5432/open_trade
+      OPEN_TRADE_ENVIRONMENT: production
+      OPEN_TRADE_DEBUG: "false"
+      OPEN_TRADE_JWT_SECRET: change-me-in-production
+      OPEN_TRADE_INITIAL_CAPITAL_PHP: "500"
+      OPEN_TRADE_TRACKED_SYMBOLS: '["BTCUSDT","ETHUSDT","SOLUSDT"]'
       OPEN_TRADE_STATE_DIR: /data/state
-      OPEN_TRADE_SCHEDULER_ENABLED: "false"
-      OPEN_TRADE_MARKET_ENABLE_WS: "true"
     ports:
       - "8000:8000"
     volumes:
-      - state:/data/state
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 40s
-
-  worker:
-    build:
-      context: .
-      dockerfile: apps/api/Dockerfile.worker
-    restart: unless-stopped
+      - apistate:/data
     depends_on:
-      postgres:
+      db:
         condition: service_healthy
-      api:
-        condition: service_started
-    environment:
-      OPEN_TRADE_ENVIRONMENT: development
-      OPEN_TRADE_DATABASE_URL: postgresql+psycopg://open_trade:change-me@postgres:5432/open_trade
-      OPEN_TRADE_JWT_SECRET: local-dev-only-not-a-production-secret
-      OPEN_TRADE_STATE_DIR: /data/state
-      OPEN_TRADE_SCHEDULER_ENABLED: "true"
-    volumes:
-      - state:/data/state
 
   web:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
-      args:
-        NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
-    restart: unless-stopped
-    depends_on:
-      api:
-        condition: service_started
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000/api/v1
     ports:
       - "3000:3000"
+    depends_on:
+      - api
 
 volumes:
   pgdata:
-  state:
+  apistate:

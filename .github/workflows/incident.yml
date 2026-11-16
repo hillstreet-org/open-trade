@@ -1,0 +1,162 @@
+name: Incident Reporting
+
+# Reports a runtime exception to Sentry and opens a Linear issue.
+#
+# Two entry points:
+#   1. repository_dispatch (type: runtime-exception) — the API or an external
+#      monitor posts an exception payload here.
+#   2. workflow_dispatch — a human files an incident manually.
+#
+# Sentry receives the event through its own SDK in the running service; this
+# workflow is the *triage* path: it records the incident in Linear and links
+# the Sentry issue so the two systems agree.
+
+on:
+  repository_dispatch:
+    types: [runtime-exception]
+  workflow_dispatch:
+    inputs:
+      title:
+        description: "Short incident title"
+        required: true
+      detail:
+        description: "What happened, and what you observed"
+        required: true
+      severity:
+        description: "Severity"
+        required: true
+        default: medium
+        type: choice
+        options: [low, medium, high, critical]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  report:
+    name: Report incident
+    runs-on: ubuntu-latest
+    steps:
+      - name: Normalise payload
+        id: p
+        run: |
+          if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
+            TITLE="${{ github.event.client_payload.title }}"
+            DETAIL="${{ github.event.client_payload.detail }}"
+            SEVERITY="${{ github.event.client_payload.severity }}"
+            SENTRY_URL="${{ github.event.client_payload.sentry_url }}"
+            REQUEST_ID="${{ github.event.client_payload.request_id }}"
+          else
+            TITLE="${{ github.event.inputs.title }}"
+            DETAIL="${{ github.event.inputs.detail }}"
+            SEVERITY="${{ github.event.inputs.severity }}"
+            SENTRY_URL=""
+            REQUEST_ID=""
+          fi
+          [ -z "$TITLE" ] && TITLE="Runtime exception in Open Trade"
+          [ -z "$SEVERITY" ] && SEVERITY="medium"
+          {
+            echo "title=$TITLE"
+            echo "severity=$SEVERITY"
+            echo "sentry_url=$SENTRY_URL"
+            echo "request_id=$REQUEST_ID"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "detail<<EOF"
+            echo "$DETAIL"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Create Linear issue
+        id: linear
+        env:
+          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+          LINEAR_TEAM_ID: ${{ vars.LINEAR_TEAM_ID }}
+        run: |
+          if [ -z "$LINEAR_API_KEY" ] || [ -z "$LINEAR_TEAM_ID" ]; then
+            echo "::warning::LINEAR_API_KEY or LINEAR_TEAM_ID is not configured; skipping Linear issue creation."
+            echo "created=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          PRIORITY=3
+          case "${{ steps.p.outputs.severity }}" in
+            critical) PRIORITY=1 ;;
+            high) PRIORITY=2 ;;
+            medium) PRIORITY=3 ;;
+            low) PRIORITY=4 ;;
+          esac
+
+          DESCRIPTION=$(cat <<EOF
+          **Severity:** ${{ steps.p.outputs.severity }}
+          **Source:** ${{ github.event_name }}
+          **Commit:** ${{ github.sha }}
+          **Request ID:** ${{ steps.p.outputs.request_id }}
+          **Sentry:** ${{ steps.p.outputs.sentry_url }}
+
+          ---
+
+          ${{ steps.p.outputs.detail }}
+          EOF
+          )
+
+          PAYLOAD=$(jq -n \
+            --arg teamId "$LINEAR_TEAM_ID" \
+            --arg title "${{ steps.p.outputs.title }}" \
+            --arg description "$DESCRIPTION" \
+            --argjson priority "$PRIORITY" \
+            '{query: "mutation($teamId:String!,$title:String!,$description:String!,$priority:Int!){issueCreate(input:{teamId:$teamId,title:$title,description:$description,priority:$priority}){success issue{id identifier url}}}", variables:{teamId:$teamId,title:$title,description:$description,priority:$priority}}')
+
+          RESPONSE=$(curl -sS -X POST https://api.linear.app/graphql \
+            -H "Content-Type: application/json" \
+            -H "Authorization: $LINEAR_API_KEY" \
+            -d "$PAYLOAD")
+
+          echo "$RESPONSE" | jq .
+          IDENTIFIER=$(echo "$RESPONSE" | jq -r '.data.issueCreate.issue.identifier // empty')
+          URL=$(echo "$RESPONSE" | jq -r '.data.issueCreate.issue.url // empty')
+          if [ -n "$IDENTIFIER" ]; then
+            echo "created=true" >> "$GITHUB_OUTPUT"
+            echo "identifier=$IDENTIFIER" >> "$GITHUB_OUTPUT"
+            echo "url=$URL" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Linear issue was not created; see the response above."
+            echo "created=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open a tracking issue in this repository
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const linear = '${{ steps.linear.outputs.url }}';
+            const body = [
+              `## ${'${{ steps.p.outputs.title }}'}`,
+              '',
+              `- **Severity:** ${{ steps.p.outputs.severity }}`,
+              `- **Commit:** \`${context.sha}\``,
+              `- **Request ID:** ${{ steps.p.outputs.request_id }}`,
+              `- **Sentry:** ${{ steps.p.outputs.sentry_url }}`,
+              linear ? `- **Linear:** ${linear}` : '- **Linear:** not created (integration not configured)',
+              '',
+              '### Detail',
+              '',
+              '${{ steps.p.outputs.detail }}',
+            ].join('\n');
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `[incident] ${{ steps.p.outputs.title }}`,
+              body,
+              labels: ['incident'],
+            });
+
+      - name: Summary
+        run: |
+          {
+            echo "### Incident reported"
+            echo
+            echo "- Severity: ${{ steps.p.outputs.severity }}"
+            echo "- Linear issue created: ${{ steps.linear.outputs.created }}"
+            echo "- Linear: ${{ steps.linear.outputs.url }}"
+          } >> "$GITHUB_STEP_SUMMARY"

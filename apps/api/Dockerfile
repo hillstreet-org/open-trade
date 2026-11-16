@@ -1,54 +1,55 @@
-# syntax=docker/dockerfile:1.7
-# Open Trade — Backend API (FastAPI)
-# Multi-stage: builder installs into a venv, runtime is slim and non-root.
+# syntax=docker/dockerfile:1
+#
+# Open Trade API image.
+#
+# Two things this file gets right that are easy to get wrong:
+#   1. The working directory never changes between the migration step and the
+#      app process, so `alembic upgrade head` and the API open the same database.
+#   2. It runs as a non-root user.
 
-FROM python:3.11-slim AS builder
+FROM python:3.11-slim AS base
 
-ENV PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    PYTHONDONTWRITEBYTECODE=1
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        build-essential libpq-dev \
-    && rm -rf /var/lib/apt/lists/*
-
-WORKDIR /build
-COPY apps/api/requirements.txt ./requirements.txt
-RUN python -m venv /opt/venv \
-    && /opt/venv/bin/pip install --upgrade pip \
-    && /opt/venv/bin/pip install -r requirements.txt
-
-# ---------------------------------------------------------------------------
-FROM python:3.11-slim AS runtime
-
-ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    PATH="/opt/venv/bin:$PATH" \
-    OPEN_TRADE_ENVIRONMENT=production \
-    OPEN_TRADE_STATE_DIR=/data/state \
-    PORT=8000
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        libpq5 curl \
-    && rm -rf /var/lib/apt/lists/* \
-    && groupadd --gid 10001 app \
-    && useradd --uid 10001 --gid app --create-home app
-
-COPY --from=builder /opt/venv /opt/venv
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
 
 WORKDIR /app
-COPY --chown=app:app apps/api/ ./
-COPY --chown=app:app packages/ /app/packages/
-COPY --chown=app:app database/ /app/database/
 
-# Persistent state (snapshot + journal). Mount a Railway volume here.
-RUN mkdir -p /data/state && chown -R app:app /data
+# Build tooling is needed for a couple of wheels; curl is used by HEALTHCHECK.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential curl \
+    && rm -rf /var/lib/apt/lists/*
 
-USER app
+# --- dependencies -----------------------------------------------------------
+COPY packages/market_data /app/packages/market_data
+COPY packages/simulation /app/packages/simulation
+COPY apps/api /app/apps/api
+COPY database /app/database
+COPY alembic.ini /app/alembic.ini
+
+RUN pip install --no-cache-dir \
+        -e /app/packages/market_data \
+        -e /app/packages/simulation \
+        -e /app/apps/api
+
+# --- runtime ----------------------------------------------------------------
+RUN useradd --create-home --uid 10001 appuser \
+    && mkdir -p /app/var/state \
+    && chown -R appuser:appuser /app
+
+USER appuser
+
+# The app package lives in apps/api, so put it on the import path rather than
+# changing directory (changing directory is what broke the migration/app
+# database agreement in the original image).
+ENV PYTHONPATH=/app/apps/api \
+    OPEN_TRADE_SQLITE_DIR=/app/var/state
+
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
-    CMD curl -fsS "http://127.0.0.1:${PORT}/health" || exit 1
+    CMD curl -fsS "http://127.0.0.1:${PORT:-8000}/api/v1/health/live" || exit 1
 
-# Migrations run at start so a fresh Postgres volume converges to head.
-CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port ${PORT} --workers 2 --proxy-headers --forwarded-allow-ips='*'"]
+# Migrations run from /app where alembic.ini lives; uvicorn then imports the
+# app from PYTHONPATH. Both resolve the same database URL.
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

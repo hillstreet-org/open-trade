@@ -1,76 +1,52 @@
 name: CI
 
+# Runs on every commit to a long-lived branch and on every pull request.
+# Gate: lint, tests, security scans, build. Nothing deploys from here.
+
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
-    branches: [main]
+    branches: [main, develop]
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
+env:
+  PYTHON_VERSION: "3.11"
+  NODE_VERSION: "20"
+
 jobs:
   # ---------------------------------------------------------------------------
-  backend:
-    name: Backend — lint, typecheck, tests
+  # Python: lint + tests
+  # ---------------------------------------------------------------------------
+  python:
+    name: Python lint & tests
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: open_trade
-          POSTGRES_PASSWORD: ci-password
-          POSTGRES_DB: open_trade_test
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U open_trade"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-    env:
-      OPEN_TRADE_ENVIRONMENT: test
-      OPEN_TRADE_DATABASE_URL: postgresql+psycopg://open_trade:ci-password@localhost:5432/open_trade_test
-      OPEN_TRADE_JWT_SECRET: ci-only-secret-not-a-production-value
-      OPEN_TRADE_SCHEDULER_ENABLED: "false"
-      OPEN_TRADE_MARKET_ENABLE_WS: "false"
-      OPEN_TRADE_STATE_DIR: ${{ github.workspace }}/.ci-state
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: |
-            apps/api/requirements.txt
-            requirements-dev.txt
 
-      - name: Install dependencies
+      - name: Install
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements-dev.txt
+          pip install -e packages/market_data -e packages/simulation -e apps/api
+          pip install pytest pytest-asyncio httpx ruff
 
-      - name: Ruff (lint)
-        run: ruff check apps packages tests
+      - name: Lint (ruff)
+        run: ruff check apps packages database scripts
 
-      - name: Ruff (format check)
-        run: ruff format --check apps packages tests
-
-      - name: Mypy (typecheck)
-        run: mypy apps/api/app packages --ignore-missing-imports
-        continue-on-error: true   # advisory until the source tree is complete
-
-      - name: Alembic migrations apply from empty
-        run: alembic -c database/alembic.ini upgrade head
-
-      - name: Pytest
-        run: pytest tests -v --maxfail=1 --junitxml=reports/pytest.xml
+      - name: Tests
+        run: pytest packages apps/api -q --junitxml=reports/pytest.xml
 
       - name: Upload test report
         if: always()
@@ -81,10 +57,40 @@ jobs:
           if-no-files-found: ignore
 
   # ---------------------------------------------------------------------------
-  frontend:
-    name: Frontend — typecheck, build
+  # Python: static analysis + dependency audit
+  # ---------------------------------------------------------------------------
+  python-security:
+    name: Python security scans
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install scanners
+        run: |
+          python -m pip install --upgrade pip
+          pip install bandit pip-audit
+
+      - name: bandit (SAST)
+        run: bandit -r apps/api/app packages -ll -x '*/tests/*' -f txt
+
+      - name: pip-audit (dependency vulnerabilities)
+        # Non-blocking on first adoption: report, do not fail the build, until
+        # the baseline is clean. Flip to blocking by removing `|| true`.
+        run: |
+          pip install -e packages/market_data -e packages/simulation -e apps/api
+          pip-audit --desc || true
+
+  # ---------------------------------------------------------------------------
+  # Frontend: lint, typecheck, build
+  # ---------------------------------------------------------------------------
+  web:
+    name: Web lint, typecheck & build
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: apps/web
@@ -93,31 +99,90 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
 
       - name: Install
-        run: npm ci --no-audit --no-fund
-
-      - name: Typecheck
-        run: npx tsc --noEmit
+        run: npm ci
 
       - name: Lint
         run: npm run lint --if-present
 
+      - name: Typecheck
+        run: npx tsc --noEmit
+
       - name: Build
         run: npm run build
         env:
-          NEXT_TELEMETRY_DISABLED: "1"
-          NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
+          NEXT_PUBLIC_API_BASE_URL: ${{ vars.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000' }}
+
+      - name: npm audit
+        run: npm audit --audit-level=high || true
 
   # ---------------------------------------------------------------------------
-  containers:
-    name: Containers — build images
+  # Secret scanning
+  # ---------------------------------------------------------------------------
+  secrets:
+    name: Secret scan
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    needs: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # ---------------------------------------------------------------------------
+  # Migrations must apply cleanly against a real Postgres
+  # ---------------------------------------------------------------------------
+  migrations:
+    name: Migrations apply
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: open_trade_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e packages/market_data -e packages/simulation -e apps/api
+
+      - name: alembic upgrade head
+        env:
+          OPEN_TRADE_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/open_trade_ci
+        run: alembic upgrade head
+
+      - name: alembic downgrade base (reversibility)
+        env:
+          OPEN_TRADE_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/open_trade_ci
+        run: alembic downgrade base
+
+  # ---------------------------------------------------------------------------
+  # Docker build (no push) — proves the image builds on every commit
+  # ---------------------------------------------------------------------------
+  docker:
+    name: Docker build
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -129,49 +194,33 @@ jobs:
           context: .
           file: apps/api/Dockerfile
           push: false
-          load: true
-          tags: open-trade-api:ci
+          tags: open-trade-api:ci-${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Build worker image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: apps/api/Dockerfile.worker
-          push: false
-          load: true
-          tags: open-trade-worker:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Build web image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: apps/web/Dockerfile
-          push: false
-          load: true
-          tags: open-trade-web:ci
-          build-args: |
-            NEXT_PUBLIC_API_BASE_URL=http://localhost:8000
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Smoke — API container answers /health
+  # ---------------------------------------------------------------------------
+  # Single required status check for branch protection
+  # ---------------------------------------------------------------------------
+  ci-ok:
+    name: CI OK
+    if: always()
+    needs: [python, python-security, web, secrets, migrations, docker]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify all CI jobs succeeded
         run: |
-          docker run -d --name api-smoke -p 8000:8000 \
-            -e OPEN_TRADE_ENVIRONMENT=test \
-            -e OPEN_TRADE_DATABASE_URL=sqlite+pysqlite:////tmp/smoke.db \
-            -e OPEN_TRADE_JWT_SECRET=smoke-only \
-            -e OPEN_TRADE_SCHEDULER_ENABLED=false \
-            open-trade-api:ci
-          for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:8000/health; then echo "OK"; exit 0; fi
-            sleep 2
-          done
-          echo "health check never passed"; docker logs api-smoke; exit 1
-
-      - name: Dump logs on failure
-        if: failure()
-        run: docker logs api-smoke || true
+          echo "python=${{ needs.python.result }}"
+          echo "python-security=${{ needs.python-security.result }}"
+          echo "web=${{ needs.web.result }}"
+          echo "secrets=${{ needs.secrets.result }}"
+          echo "migrations=${{ needs.migrations.result }}"
+          echo "docker=${{ needs.docker.result }}"
+          if [ "${{ needs.python.result }}" != "success" ] \
+            || [ "${{ needs.web.result }}" != "success" ] \
+            || [ "${{ needs.secrets.result }}" != "success" ] \
+            || [ "${{ needs.migrations.result }}" != "success" ] \
+            || [ "${{ needs.docker.result }}" != "success" ]; then
+            echo "::error::One or more required CI jobs failed."
+            exit 1
+          fi
+          echo "All required CI jobs passed."

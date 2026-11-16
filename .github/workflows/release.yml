@@ -1,0 +1,162 @@
+name: Release (staging)
+
+# On an approved merge to main: build and publish a versioned Docker image,
+# then deploy to staging. Production is a separate, gated workflow.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Explicit version tag (e.g. 1.2.3). Defaults to the short SHA."
+        required: false
+
+concurrency:
+  group: release-staging
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}/api
+
+jobs:
+  version:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      image: ${{ steps.v.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - id: v
+        run: |
+          if [ -n "${{ github.event.inputs.version }}" ]; then
+            VERSION="${{ github.event.inputs.version }}"
+          elif git describe --tags --abbrev=0 >/dev/null 2>&1; then
+            BASE=$(git describe --tags --abbrev=0)
+            VERSION="${BASE}+${GITHUB_SHA::7}"
+          else
+            VERSION="0.1.0+${GITHUB_SHA::7}"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "image=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}" >> "$GITHUB_OUTPUT"
+          echo "Resolved version: $VERSION"
+
+  build-and-push:
+    name: Build & publish image
+    needs: version
+    runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ needs.version.outputs.image }}
+          tags: |
+            type=raw,value=${{ needs.version.outputs.version }}
+            type=raw,value=staging
+            type=sha,prefix=sha-,format=short
+
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            APP_VERSION=${{ needs.version.outputs.version }}
+            GIT_SHA=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: true
+          sbom: true
+
+      - name: Summary
+        run: |
+          {
+            echo "### Image published"
+            echo
+            echo "- **Version:** \`${{ needs.version.outputs.version }}\`"
+            echo "- **Image:** \`${{ needs.version.outputs.image }}\`"
+            echo "- **Digest:** \`${{ steps.build.outputs.digest }}\`"
+            echo "- **Commit:** \`${{ github.sha }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy-staging:
+    name: Deploy staging
+    needs: [version, build-and-push]
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: ${{ vars.STAGING_API_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy to Railway (staging)
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_SERVICE: ${{ vars.RAILWAY_STAGING_SERVICE }}
+        run: |
+          if [ -z "$RAILWAY_TOKEN" ]; then
+            echo "::error::RAILWAY_TOKEN is not configured. Add it as a repository secret."
+            echo "The image was published; the staging deploy step cannot run without it."
+            exit 1
+          fi
+          npm i -g @railway/cli
+          railway up --service "$RAILWAY_SERVICE" --environment staging --detach
+
+      - name: Smoke test staging
+        env:
+          STAGING_API_URL: ${{ vars.STAGING_API_URL }}
+        run: |
+          if [ -z "$STAGING_API_URL" ]; then
+            echo "::warning::STAGING_API_URL is not set; skipping the smoke test."
+            exit 0
+          fi
+          for i in $(seq 1 20); do
+            if curl -fsS "$STAGING_API_URL/api/v1/health" > health.json; then
+              cat health.json
+              python -c "import json,sys; d=json.load(open('health.json')); sys.exit(0 if d.get('status')=='ok' else 1)"
+              echo "Staging health OK"
+              exit 0
+            fi
+            echo "waiting for staging ($i/20)..."
+            sleep 15
+          done
+          echo "::error::Staging did not become healthy."
+          exit 1
+
+      - name: Record deployment
+        run: |
+          {
+            echo "### Staging deployment"
+            echo
+            echo "- Version: \`${{ needs.version.outputs.version }}\`"
+            echo "- Digest: \`${{ needs.build-and-push.outputs.digest }}\`"
+            echo "- Commit: \`${{ github.sha }}\`"
+            echo "- Triggered by: @${{ github.actor }}"
+          } >> "$GITHUB_STEP_SUMMARY"

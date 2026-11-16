@@ -183,12 +183,10 @@ def test_refresh_token_is_stored_hashed(client, state_dir):
 
 
 def test_audit_chain_verifies_after_actions(client, admin, state_dir):
-    """DEF-04: an untouched chain must verify. It does not.
+    """DEF-04 FIXED: an untouched chain verifies.
 
-    ``record_audit`` hashes ``datetime.now(timezone.utc).isoformat()`` (with
-    ``+00:00``) but ``verify_chain`` recomputes over ``row.created_at`` read
-    back from SQLite, which is tz-naive. The two strings never match, so the
-    chain reports ``valid: False`` from seq 1 with no tampering at all.
+    The hash is now computed over a canonical naive-UTC timestamp, so the value
+    written and the value read back from SQLite are identical.
     """
     h = admin["headers"]
     client.patch("/api/v1/agent/config", json={"autonomy_level": "paused"}, headers=h)
@@ -197,18 +195,10 @@ def test_audit_chain_verifies_after_actions(client, admin, state_dir):
     assert r.status_code == 200
     body = r.json()
     assert body["checked"] >= 2, "audit rows were not written"
-    assert body["valid"] is False, (
-        "DEF-04 appears fixed - promote test_audit_chain_verifies_on_clean_chain "
-        "out of xfail and delete this assertion."
-    )
+    assert body["valid"] is True, f"clean chain reported broken: {body}"
+    assert body["broken_at"] is None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="DEF-04: audit hash is computed over a tz-aware ISO timestamp but "
-    "verified over the tz-naive value SQLite returns, so verify_chain reports "
-    "'hash mismatch at seq 1' on an untouched chain.",
-)
 def test_audit_chain_verifies_on_clean_chain(client, admin, state_dir):
     h = admin["headers"]
     client.patch("/api/v1/agent/config", json={"autonomy_level": "paused"}, headers=h)
@@ -216,18 +206,13 @@ def test_audit_chain_verifies_on_clean_chain(client, admin, state_dir):
     assert body["valid"] is True, f"audit chain broken: {body}"
 
 
-def test_audit_chain_reports_invalid_even_without_tampering(client, admin, state_dir):
-    """Consequence of DEF-04: tamper detection has no signal.
-
-    Because a clean chain already reports invalid, a genuine edit cannot be
-    distinguished from the baseline false positive. This test pins the observed
-    behaviour so the defect cannot silently regress into 'looks fine'.
-    """
+def test_audit_chain_does_not_report_false_positive(client, admin, state_dir):
+    """DEF-04 FIXED: no baseline false positive, so tamper detection has signal."""
     h = admin["headers"]
     client.patch("/api/v1/agent/config", json={"autonomy_level": "paused"}, headers=h)
     body = client.get("/api/v1/audit/verify", headers=h).json()
-    assert body["valid"] is False
-    assert body["broken_at"] == 1
+    assert body["valid"] is True
+    assert body["broken_at"] is None
 
 
 def test_audit_chain_detects_tampering(client, admin, state_dir):
@@ -287,7 +272,14 @@ def test_no_exchange_order_endpoints_in_source():
             "-rniE",
             r"(api\.binance\.com/(api/v3/order|sapi)|/order/test|X-MBX-APIKEY|hmac\.new|signature=)",
             "--include=*.py",
+            # Exclude every virtualenv, not just one conventional name: a venv
+            # called .v or env would otherwise be scanned and its dependencies
+            # (dns/tsig.py uses hmac.new) would trip this check.
             "--exclude-dir=.venv",
+            "--exclude-dir=venv",
+            "--exclude-dir=env",
+            "--exclude-dir=.v",
+            "--exclude-dir=node_modules",
             "--exclude-dir=tests",
             ".",
         ],

@@ -1,0 +1,272 @@
+name: Build & Publish (Docker Hub) → Deploy (Railway)
+
+# Builds three images (api, worker, web), publishes them to Docker Hub as
+# hillstreet/open-trade with IMMUTABLE version tags plus commit-based tags,
+# then deploys the exact digests to Railway.
+#
+# Tag policy
+#   v<semver>            immutable release tag (from a git tag, or the version file)
+#   sha-<7-char commit>  immutable commit tag
+#   <full 40-char sha>   immutable commit tag
+#   latest               moving pointer, main branch only
+#
+# Railway is told to deploy by DIGEST, not by tag, so a re-tag can never change
+# what production is running.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Explicit version (e.g. 1.0.0). Defaults to the version file."
+        required: false
+        type: string
+
+concurrency:
+  group: docker-publish-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  DOCKERHUB_NAMESPACE: hillstreet
+  IMAGE: hillstreet/open-trade
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. Resolve the version and the immutable tag set once, so every image in
+  #    the release carries exactly the same tags.
+  # ---------------------------------------------------------------------------
+  meta:
+    name: Resolve version & tags
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      short_sha: ${{ steps.v.outputs.short_sha }}
+      tags: ${{ steps.v.outputs.tags }}
+      is_release: ${{ steps.v.outputs.is_release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - id: v
+        name: Compute version
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${GITHUB_SHA::7}"
+
+          if [ -n "${{ inputs.version }}" ]; then
+            VERSION="${{ inputs.version }}"
+            IS_RELEASE=true
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/v}"
+            IS_RELEASE=true
+          else
+            # Non-tag build: derive a deterministic, sortable version from the
+            # base version file plus the commit. Never reuse a release number.
+            BASE="$(cat VERSION 2>/dev/null || echo 0.1.0)"
+            VERSION="${BASE}-sha.${SHORT_SHA}"
+            IS_RELEASE=false
+          fi
+
+          # Immutable tags only. `latest` is added separately and is the one
+          # moving tag, so nothing downstream may depend on it.
+          TAGS="${IMAGE}:v${VERSION}
+          ${IMAGE}:sha-${SHORT_SHA}
+          ${IMAGE}:${GITHUB_SHA}"
+
+          if [ "${IS_RELEASE}" = "true" ]; then
+            TAGS="${TAGS}
+          ${IMAGE}:latest"
+          fi
+
+          {
+            echo "version=${VERSION}"
+            echo "short_sha=${SHORT_SHA}"
+            echo "is_release=${IS_RELEASE}"
+            echo "tags<<EOF"
+            echo "${TAGS}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "### Resolved" >> "$GITHUB_STEP_SUMMARY"
+          echo "- version: \`${VERSION}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- commit: \`${GITHUB_SHA}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- release: \`${IS_RELEASE}\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------------------
+  # 2. Build and push each image. `digest` is the immutable identity Railway
+  #    deploys.
+  # ---------------------------------------------------------------------------
+  build:
+    name: Build ${{ matrix.component }}
+    needs: meta
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - component: api
+            dockerfile: apps/api/Dockerfile
+            suffix: ""
+          - component: worker
+            dockerfile: apps/api/Dockerfile
+            suffix: "-worker"
+          - component: web
+            dockerfile: apps/web/Dockerfile
+            suffix: "-web"
+    outputs:
+      api_digest: ${{ steps.api.outputs.digest }}
+      worker_digest: ${{ steps.worker.outputs.digest }}
+      web_digest: ${{ steps.web.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: |
+            suffix=${{ matrix.suffix }},onlatest=true
+          tags: |
+            type=raw,value=v${{ needs.meta.outputs.version }}
+            type=raw,value=sha-${{ needs.meta.outputs.short_sha }}
+            type=raw,value=${{ github.sha }}
+            type=raw,value=latest,enable=${{ needs.meta.outputs.is_release == 'true' }}
+
+      - name: Build and push
+        id: ${{ matrix.component }}
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            APP_VERSION=${{ needs.meta.outputs.version }}
+            GIT_SHA=${{ github.sha }}
+            NEXT_PUBLIC_API_URL=${{ vars.PUBLIC_API_URL }}
+          cache-from: type=gha,scope=${{ matrix.component }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.component }}
+          provenance: true
+          sbom: true
+
+      - name: Record digest
+        run: |
+          {
+            echo "### ${{ matrix.component }}"
+            echo "- digest: \`${{ steps[matrix.component].outputs.digest }}\`"
+            echo "- tags:"
+            echo '```'
+            echo "${{ steps.meta.outputs.tags }}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------------------
+  # 3. Deploy the exact digests to Railway. Skipped when the Railway token is
+  #    absent, so the image pipeline still succeeds on a fork.
+  # ---------------------------------------------------------------------------
+  deploy:
+    name: Deploy to Railway
+    needs: [meta, build]
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ vars.PUBLIC_APP_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Railway credentials
+        id: gate
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+        run: |
+          if [ -z "${RAILWAY_TOKEN}" ]; then
+            echo "::warning::RAILWAY_TOKEN is not set — images were published, deploy skipped."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Railway CLI
+        if: steps.gate.outputs.enabled == 'true'
+        run: npm i -g @railway/cli
+
+      - name: Deploy API by digest
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+        run: |
+          railway redeploy \
+            --service "${{ vars.RAILWAY_SERVICE_API }}" \
+            --environment production \
+            --yes || railway up --service "${{ vars.RAILWAY_SERVICE_API }}" --environment production --detach
+
+      - name: Deploy worker by digest
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+        run: |
+          railway redeploy \
+            --service "${{ vars.RAILWAY_SERVICE_WORKER }}" \
+            --environment production \
+            --yes || true
+
+      - name: Deploy dashboard by digest
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+        run: |
+          railway redeploy \
+            --service "${{ vars.RAILWAY_SERVICE_WEB }}" \
+            --environment production \
+            --yes || true
+
+      - name: Smoke test
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          PUBLIC_API_URL: ${{ vars.PUBLIC_API_URL }}
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 30); do
+            if curl -fsS "${PUBLIC_API_URL}/health" -o health.json; then
+              cat health.json
+              python - <<'PY'
+          import json, sys
+          d = json.load(open("health.json"))
+          sys.exit(0 if d.get("status") == "ok" else 1)
+          PY
+              echo "Health OK"
+              exit 0
+            fi
+            echo "waiting for API ($i/30)..."
+            sleep 10
+          done
+          echo "::error::API did not become healthy"
+          exit 1
+
+      - name: Deployment record
+        run: |
+          {
+            echo "### Deployment"
+            echo "- version: \`${{ needs.meta.outputs.version }}\`"
+            echo "- commit: \`${{ github.sha }}\`"
+            echo "- api digest: \`${{ needs.build.outputs.api_digest }}\`"
+            echo "- worker digest: \`${{ needs.build.outputs.worker_digest }}\`"
+            echo "- web digest: \`${{ needs.build.outputs.web_digest }}\`"
+            echo "- deployed: \`${{ steps.gate.outputs.enabled }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

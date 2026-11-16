@@ -1,0 +1,153 @@
+"""Open Trade API application."""
+
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from . import __version__
+from .config import settings
+from .observability import RequestContextMiddleware, capture_exception, init_sentry
+from .ratelimit import RateLimitMiddleware
+from .routers import (
+    agent,
+    analytics,
+    auth,
+    health,
+    integrations,
+    market,
+    notifications,
+    portfolio,
+    risk,
+    settings as settings_router,
+    strategy,
+)
+from .scheduler import scheduler
+from .services import shutdown_services, startup_services
+
+logging.basicConfig(
+    level=getattr(logging, settings.log_level.upper(), logging.INFO),
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    logger.info("starting %s %s (%s)", settings.app_name, __version__, settings.environment)
+
+    # Fail fast on an unsafe production configuration rather than serving
+    # traffic with a development secret.
+    problems = settings.validate_for_runtime()
+    if problems:
+        for problem in problems:
+            logger.error("configuration error: %s", problem)
+        raise RuntimeError("invalid production configuration: " + "; ".join(problems))
+
+    init_sentry()
+    await startup_services()
+    await scheduler.start()
+    try:
+        yield
+    finally:
+        await scheduler.stop()
+        await shutdown_services()
+        logger.info("shutdown complete")
+
+
+app = FastAPI(
+    title="Open Trade API",
+    version=__version__,
+    description=(
+        "Paper-trading backend. Every balance, order and fill is SIMULATED. "
+        "No order reaches a real venue."
+    ),
+    lifespan=lifespan,
+    # Interactive docs and the OpenAPI schema are development affordances.
+    # In production they are off unless explicitly re-enabled.
+    docs_url="/docs" if settings.docs_visible else None,
+    redoc_url="/redoc" if settings.docs_visible else None,
+    openapi_url="/openapi.json" if settings.docs_visible else None,
+)
+
+# Order matters: the last middleware added is the outermost. Request context
+# goes outermost so every response (including rate-limit rejections) carries a
+# request id.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+    expose_headers=["X-Request-ID", "X-RateLimit-Limit", "X-Open-Trade-Simulated"],
+    max_age=600,
+)
+app.add_middleware(RateLimitMiddleware)
+app.add_middleware(RequestContextMiddleware)
+
+
+@app.middleware("http")
+async def add_simulation_header(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Open-Trade-Simulated"] = "true"
+    return response
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception(request: Request, exc: Exception) -> JSONResponse:
+    """Report the error, return a generic body.
+
+    The response deliberately carries no exception text, stack trace or SQL:
+    those leak schema and infrastructure detail to the caller. The detail goes
+    to the log and to Sentry, correlated by request id.
+    """
+    request_id = getattr(request.state, "request_id", None)
+    logger.exception("unhandled error on %s %s (request_id=%s)", request.method, request.url.path, request_id)
+    capture_exception(
+        exc,
+        tags={
+            "path": request.url.path,
+            "method": request.method,
+            "request_id": request_id or "unknown",
+        },
+    )
+    return JSONResponse(
+        status_code=500,
+        content={
+            "detail": "internal server error",
+            "request_id": request_id,
+            "simulated": True,
+        },
+    )
+
+
+for router in (
+    auth.router,
+    market.router,
+    portfolio.router,
+    strategy.router,
+    agent.router,
+    risk.router,
+    analytics.router,
+    notifications.router,
+    integrations.router,
+    settings_router.router,
+    health.router,
+):
+    app.include_router(router, prefix=settings.api_prefix)
+
+
+@app.get("/")
+def root() -> dict:
+    return {
+        "name": settings.app_name,
+        "version": __version__,
+        "docs": "/docs",
+        "api": settings.api_prefix,
+        "simulated": True,
+        "notice": "All trading activity in this application is simulated. No real funds are involved.",
+    }

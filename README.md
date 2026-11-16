@@ -1,109 +1,136 @@
 # Open Trade
 
-**Simulated paper-trading platform.** Every balance, order, fill and P&L figure in this
-application is **simulated**. No real money, no real exchange orders, no custody.
+A **simulated** crypto trading workspace: a Next.js dark-mode dashboard, a FastAPI backend, a deterministic simulation engine, and a resilient Binance market-data layer.
 
-- Dashboard: Next.js 14 + TypeScript + Tailwind (dark mode)
-- Backend: Python 3.11 + FastAPI + SQLAlchemy + Alembic
-- Database: PostgreSQL 16
-- Market data: Binance public REST + WebSocket (read-only, no API keys)
-- Initial virtual capital: **₱500 equivalent**
-- Tracked markets: `BTC/USDT`, `ETH/USDT`, `SOL/USDT`
+> **Every balance, order, fill and performance figure in this application is simulated.** Open Trade holds no real funds, has no broker connection, and cannot place an order on any exchange. The only real data it consumes is public Binance spot market data.
 
 ---
 
-## ⚠️ Repository status — read this first
+## What is in the box
 
-This repository is **not yet a complete, deployable source tree**. It currently contains
-the release-engineering layer (CI, security policy, container definitions, env contract,
-test suite) plus the verified QA test suite. The application source produced by the
-build stage was **not retrievable** — its artifact URL returns HTTP 404.
+| Area | Path | What it does |
+|---|---|---|
+| Dashboard | `apps/web` | Next.js 14 + TypeScript + Tailwind, 11 pages, dark mode |
+| Backend | `apps/api` | FastAPI REST API, scheduler, agent event queue, audit log, health checks |
+| Market data | `packages/market_data` | Binance public REST + WebSocket, normalization, validation, rate limiting, reconnection, degradation |
+| Simulation | `packages/simulation` | Virtual orders, portfolio ledger, fees/slippage, backtesting, performance, PHP/USDT FX, restart-safe persistence |
+| Agents | `agents` | Orchestrator + six specialist agents (Market Research, Strategy Evaluation, Paper Trading, Risk Analysis, Reporting, System Health) |
+| Migrations | `database/migrations` | Alembic, 21 tables |
 
-See [`docs/DEPLOYMENT_VERIFICATION.md`](docs/DEPLOYMENT_VERIFICATION.md) for the exact
-blockers, and [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md) for the defect
-list that must be closed before any deployment is called production-ready.
+## Dashboard pages
 
-**Do not deploy this repository as-is.** `apps/api` and `apps/web` are placeholders.
+| Route | Page |
+|---|---|
+| `/market` | Market Overview — tickers, sparklines, feed health, data-quality gate, FX reference |
+| `/agent` | AI Agent Control Center — autonomy, kill switch, decision cycles, event queue |
+| `/research` | Strategy Research — deterministic backtests, equity curves, saved strategies |
+| `/trade` | Paper Trading — simulated market orders with live cost preview |
+| `/portfolio` | Virtual Portfolio — holdings, allocation, append-only ledger |
+| `/analytics` | Performance Analytics — returns, drawdown, Sharpe, win rate |
+| `/risk` | Risk Monitoring — rule checks, breaches, acknowledgements |
+| `/journal` | Trade Journal — closed round-trips with notes and tags |
+| `/notifications` | Notifications — risk, agent, fill and system events |
+| `/integrations` | Integrations — connector catalog and connection state |
+| `/settings` | Settings — simulation parameters, risk limits, system health |
 
----
+## Quick start
 
-## Repository structure
-
-```
-apps/
-  api/                  FastAPI backend (placeholder — source unavailable)
-  web/                  Next.js dashboard (placeholder — source unavailable)
-packages/
-  market_data/          Binance REST/WS client, normalization, validation
-  simulation/           Order engine, ledger, fees, slippage, FX, backtester
-database/
-  migrations/           Alembic migrations (21 tables)
-tests/                  QA gate suite (210 tests, 7 files)
-docs/                   Verification report, known limitations, runbook
-.github/workflows/      CI, dependency scanning, PR validation
-```
-
-## Local development
+### Backend
 
 ```bash
-cp .env.example .env          # then fill in real local values
-docker compose up --build     # api :8000, web :3000, postgres :5432
-```
-
-Backend only:
-
-```bash
-cd apps/api
+cd open-trade
 python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -e packages/market_data -e packages/simulation -e agents -e apps/api
+
+# Apply the schema
 alembic upgrade head
-uvicorn app.main:app --reload --port 8000
+
+# Run
+cd apps/api && uvicorn app.main:app --reload --port 8000
 ```
 
-Frontend only:
+API docs: <http://localhost:8000/docs> · Health: <http://localhost:8000/api/v1/health>
+
+### Frontend
 
 ```bash
 cd apps/web
-npm ci
-npm run dev
+npm install
+npm run dev     # http://localhost:3000
 ```
 
-## Health endpoints
+Set `NEXT_PUBLIC_API_URL` if the API is not on `http://localhost:8000/api/v1`.
 
-| Endpoint | Purpose | Expected |
-|---|---|---|
-| `GET /health` | Liveness — process is up | `200 {"status":"ok"}` |
-| `GET /health/ready` | Readiness — DB, market feed, scheduler, queue | `200` when all dependencies healthy, `503` otherwise |
-| `GET /health/deps` | Per-dependency detail | `200` with component breakdown |
-| `GET /openapi.json` | API contract | `200` |
-
-## Tests
+### Docker
 
 ```bash
-pip install -r requirements-dev.txt
-pytest tests -v
+docker compose up --build
 ```
 
-The suite is designed to run **without network access** — Binance is geo-blocked in CI
-and every market-data test uses a deterministic fake feed.
+Dashboard on <http://localhost:3000>, API on <http://localhost:8000>.
 
-## Environment
+## Configuration
 
-All configuration is environment-driven with the `OPEN_TRADE_` prefix. See
-[`.env.example`](.env.example). **No secret is ever committed**; `.env` is git-ignored
-and secret scanning with push protection is enabled on this repository.
+All settings are environment variables prefixed `OPEN_TRADE_` (see `apps/api/.env.example`).
+
+| Variable | Default | Notes |
+|---|---|---|
+| `OPEN_TRADE_DATABASE_URL` | `sqlite+pysqlite:///./open_trade.db` | Use `postgresql+psycopg://…` in production |
+| `OPEN_TRADE_JWT_SECRET` | dev placeholder | **Must** be set in production |
+| `OPEN_TRADE_INITIAL_CAPITAL_PHP` | `500` | Initial virtual capital |
+| `OPEN_TRADE_TRACKED_SYMBOLS` | `BTCUSDT,ETHUSDT,SOLUSDT` | Tracked markets |
+| `OPEN_TRADE_FX_PHP_PER_USDT` | `58.50` | Indicative reference rate |
+| `OPEN_TRADE_SCHEDULER_ENABLED` | `true` | Snapshot + risk + agent cycles |
+
+## Design decisions worth knowing
+
+**The AI proposes; the engine disposes.** The agent orchestrator produces typed proposals. Nothing becomes a fill, a balance or a stored position without passing through validated code and the risk engine. The reasoner is deterministic — the same market history always yields the same proposal — so a backtest and a live paper cycle cannot diverge for reasons of model temperature.
+
+**Money is `Decimal`, never `float`.** Every balance, fee and P&L is quantized at the boundary. A backtest replayed twice produces byte-identical output.
+
+**The ledger is the source of truth.** Every cash movement is an append-only line with a running balance. If the portfolio and the ledger disagree, the portfolio is rebuilt from the ledger.
+
+**Restart safety is two-layered.** A periodic atomic snapshot (temp file + `os.replace`) plus an fsynced JSONL journal. On restart the snapshot is loaded and the journal replayed from its sequence number, so a crash mid-write never loses a fill.
+
+**Degradation is explicit, never silent.** The market data layer reports `live` / `degraded` / `stale` / `offline`. If the exchange is unreachable, the dashboard says so and labels the fallback data as an offline reference feed — it never presents synthetic prices as live.
+
+**FX carries its timestamp.** The account is funded in PHP but the markets are USDT-quoted, so every conversion stores the rate *and* when it was observed. A rate without a timestamp is a lie about freshness.
+
+## Testing
+
+```bash
+# Everything: 240 tests
+OPEN_TRADE_RATE_LIMIT_ENABLED=false .venv/bin/python -m pytest packages agents apps tests -q
+
+# By suite
+.venv/bin/python -m pytest packages -q   # 53  market data + simulation
+.venv/bin/python -m pytest agents   -q   # 12  agent contract
+.venv/bin/python -m pytest apps     -q   # 15  API + defect regressions
+.venv/bin/python -m pytest tests    -q   # 160 QA acceptance gates
+
+cd apps/web && npx tsc --noEmit && npm run build && npm audit
+```
+
+`OPEN_TRADE_RATE_LIMIT_ENABLED=false` is required for the full run: the QA suite
+registers a user per test and would otherwise trip the 10/min auth limiter.
+
+## Fixed defects
+
+| ID | Severity | Fix |
+|---|---|---|
+| DEF-1 | High | `get_price` raises `MarketDataUnavailable` instead of returning a synthetic `offline-reference` price, so the 503 guard is live and a paper order can only fill at an observed price. |
+| DEF-2 | High | `persist_new_fills` dedupes on a canonical naive-UTC `filled_at`, so a tz-aware engine value and a tz-naive SQLite value compare equal. One order = one fill row. |
+| DEF-3 | Medium | `run_cycle` is bounded by `agent_run_timeout_seconds` and finalises as `timeout`/`cancelled`/`failed` with `finished_at` + `error`; `reap_stale_runs` sweeps orphans from a killed process. |
+| DEF-4 | High | The audit hash covers a canonical naive-UTC timestamp, so a clean chain verifies and tamper detection has signal. |
+| DEF-5 | Critical | Next.js 14.2.15 → 15.5.29 (clears GHSA-f82v-jwr5-mffw and the later RCE/DoS/SSRF advisories); `postcss` pinned to 8.5.33 via an override. `npm audit` reports 0 vulnerabilities. |
 
 ## Security
 
-See [`SECURITY.md`](SECURITY.md). Report vulnerabilities privately — do not open a
-public issue.
+- bcrypt password hashing (cost 12), short-lived HS256 access tokens, hashed rotating refresh tokens
+- RBAC with three roles (`viewer`, `trader`, `admin`) and a permission matrix enforced by dependency
+- Hash-chained audit log — every row's hash covers the previous row's, so a deleted or edited row is provable
+- Public Binance endpoints only: no API key, no signing, no account access
 
-## License
+## Disclaimer
 
-MIT — see [`LICENSE`](LICENSE).
-
----
-
-**DISCLAIMER:** This software is a simulation and educational tool. It is not
-investment advice, not a brokerage, and not connected to any exchange order book.
-Nothing here constitutes a recommendation to buy or sell any asset.
+As an AI Agent, I cannot provide legally protected, personalized investment advice. This analysis is for informational purposes only and does not constitute investment advice or recommendations. Consult a licensed financial advisor before making investment decisions.

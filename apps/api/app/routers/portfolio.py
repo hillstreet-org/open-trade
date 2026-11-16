@@ -1,0 +1,274 @@
+"""Portfolio, orders, fills, ledger."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from decimal import Decimal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from open_trade_market_data import MarketDataUnavailable
+from open_trade_simulation import Side
+from open_trade_simulation.money import D, q2
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..audit import record_audit
+from ..db import get_db
+from ..models import (
+    Fill as FillRow,
+    LedgerEntry as LedgerRow,
+    Order as OrderRow,
+    Position as PositionRow,
+    TradingAccount,
+)
+from ..schemas import (
+    CostPreviewOut,
+    CostPreviewRequest,
+    FillOut,
+    LedgerEntryOut,
+    OrderCreate,
+    OrderOut,
+    PortfolioOut,
+    PositionOut,
+)
+from ..security import CurrentUser, client_ip, require_permission
+from ..services import fx_converter, market_service
+from ..services import trading as trading_svc
+from ..services.risk import RiskEngine
+
+router = APIRouter(prefix="/portfolio", tags=["portfolio"])
+
+
+def get_account(db: Session, user_id: str) -> TradingAccount:
+    account = db.scalar(
+        select(TradingAccount).where(
+            TradingAccount.user_id == user_id, TradingAccount.is_active.is_(True)
+        )
+    )
+    if account is None:
+        raise HTTPException(status_code=404, detail="no active trading account")
+    return account
+
+
+async def current_prices(symbols: list[str]) -> dict[str, Decimal]:
+    svc = market_service()
+    prices: dict[str, Decimal] = {}
+    for symbol in symbols:
+        try:
+            prices[symbol] = D(str(await svc.get_price(symbol)))
+        except MarketDataUnavailable:
+            continue
+    return prices
+
+
+@router.get("", response_model=PortfolioOut)
+async def get_portfolio(
+    user=Depends(require_permission("portfolio:read")), db: Session = Depends(get_db)
+) -> PortfolioOut:
+    account = get_account(db, user.id)
+    engine = trading_svc.load_engine(account)
+    positions = list(
+        db.scalars(select(PositionRow).where(PositionRow.account_id == account.id))
+    )
+    prices = await current_prices([p.symbol for p in positions] or list(account.base_currency and []))
+    snap = engine.snapshot(prices)
+    fx = await fx_converter().rate()
+    return PortfolioOut(
+        account_id=account.id,
+        name=account.name,
+        base_currency=account.base_currency,
+        display_currency=account.display_currency,
+        cash=str(snap.cash),
+        positions_value=str(snap.positions_value),
+        equity=str(snap.equity),
+        equity_php=str(q2(snap.equity * fx.php_per_usdt)),
+        initial_capital=str(snap.initial_capital),
+        initial_capital_php=str(account.initial_capital_php),
+        realized_pnl=str(snap.realized_pnl),
+        unrealized_pnl=str(snap.unrealized_pnl),
+        fees_paid=str(snap.fees_paid),
+        total_return_pct=str(snap.total_return_pct),
+        fx_rate=str(fx.php_per_usdt),
+        fx_observed_at=fx.observed_at,
+        fx_is_live=fx.is_live,
+        positions=[
+            PositionOut(
+                symbol=p.symbol,
+                quantity=str(p.quantity),
+                average_cost=str(p.average_cost),
+                realized_pnl=str(p.realized_pnl),
+                fees_paid=str(p.fees_paid),
+                last_mark=str(prices.get(p.symbol, p.last_mark)),
+                opened_at=p.opened_at,
+            )
+            for p in positions
+            if p.quantity > 0
+        ],
+        as_of=datetime.now(timezone.utc),
+    )
+
+
+@router.post("/orders", response_model=OrderOut, status_code=201)
+async def create_order(
+    payload: OrderCreate,
+    request: Request,
+    user=Depends(require_permission("orders:write")),
+    db: Session = Depends(get_db),
+) -> OrderOut:
+    account = get_account(db, user.id)
+    engine = trading_svc.load_engine(account)
+
+    try:
+        price = D(str(await market_service().get_price(payload.symbol)))
+    except MarketDataUnavailable as exc:
+        raise HTTPException(status_code=503, detail=f"no price for {payload.symbol}") from exc
+
+    ref = D(payload.limit_price) if payload.order_type == "limit" and payload.limit_price else price
+    notional = q2(D(payload.quantity) * ref)
+    open_positions = sum(1 for p in engine.portfolio.positions.values() if p.is_open)
+    check = RiskEngine().pre_trade_check(
+        equity=engine.snapshot({payload.symbol: price}).equity,
+        order_notional=notional,
+        open_positions=open_positions,
+    )
+    if not check.passed:
+        record_audit(
+            db, action="order.rejected", user_id=user.id, actor=user.email,
+            resource_type="order", outcome="failure", ip_address=client_ip(request),
+            detail={"symbol": payload.symbol, "reason": check.message},
+        )
+        raise HTTPException(status_code=422, detail=check.message)
+
+    order = engine.submit_order(
+        symbol=payload.symbol,
+        side=Side(payload.side),
+        quantity=payload.quantity,
+        order_type=payload.order_type,
+        reference_price=price,
+        limit_price=payload.limit_price,
+        client_order_id=payload.client_order_id,
+        strategy_id=payload.strategy_id,
+    )
+    engine.persist()
+    row = trading_svc.persist_order(db, account, order)
+    trading_svc.persist_new_fills(db, account, engine, row)
+    trading_svc.reconcile(db, account, engine)
+    record_audit(
+        db, action="order.submit", user_id=user.id, actor=user.email,
+        resource_type="order", resource_id=row.id, ip_address=client_ip(request),
+        detail={
+            "symbol": order.symbol, "side": order.side.value,
+            "quantity": str(order.quantity), "status": order.status.value,
+            "simulated": True,
+        },
+    )
+    db.flush()
+    return OrderOut.model_validate(row)
+
+
+@router.get("/orders", response_model=list[OrderOut])
+def list_orders(
+    limit: int = Query(default=50, ge=1, le=500),
+    user=Depends(require_permission("portfolio:read")),
+    db: Session = Depends(get_db),
+) -> list[OrderOut]:
+    account = get_account(db, user.id)
+    rows = db.scalars(
+        select(OrderRow)
+        .where(OrderRow.account_id == account.id)
+        .order_by(OrderRow.created_at.desc())
+        .limit(limit)
+    )
+    return [OrderOut.model_validate(r) for r in rows]
+
+
+@router.delete("/orders/{order_id}", response_model=OrderOut)
+def cancel_order(
+    order_id: str,
+    user=Depends(require_permission("orders:write")),
+    db: Session = Depends(get_db),
+) -> OrderOut:
+    account = get_account(db, user.id)
+    row = db.scalar(
+        select(OrderRow).where(OrderRow.id == order_id, OrderRow.account_id == account.id)
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="order not found")
+    engine = trading_svc.load_engine(account)
+    engine.cancel_order(row.client_order_id)
+    engine.persist()
+    trading_svc.reconcile(db, account, engine)
+    db.refresh(row)
+    return OrderOut.model_validate(row)
+
+
+@router.get("/fills", response_model=list[FillOut])
+def list_fills(
+    limit: int = Query(default=50, ge=1, le=500),
+    user=Depends(require_permission("portfolio:read")),
+    db: Session = Depends(get_db),
+) -> list[FillOut]:
+    account = get_account(db, user.id)
+    rows = db.scalars(
+        select(FillRow)
+        .where(FillRow.account_id == account.id)
+        .order_by(FillRow.filled_at.desc())
+        .limit(limit)
+    )
+    return [FillOut.model_validate(r) for r in rows]
+
+
+@router.get("/ledger", response_model=list[LedgerEntryOut])
+def list_ledger(
+    limit: int = Query(default=100, ge=1, le=1000),
+    user=Depends(require_permission("portfolio:read")),
+    db: Session = Depends(get_db),
+) -> list[LedgerEntryOut]:
+    account = get_account(db, user.id)
+    rows = db.scalars(
+        select(LedgerRow)
+        .where(LedgerRow.account_id == account.id)
+        .order_by(LedgerRow.seq.desc())
+        .limit(limit)
+    )
+    return [LedgerEntryOut.model_validate(r) for r in rows]
+
+
+@router.post("/cost-preview", response_model=CostPreviewOut)
+async def cost_preview(
+    payload: CostPreviewRequest,
+    user=Depends(require_permission("portfolio:read")),
+    db: Session = Depends(get_db),
+) -> CostPreviewOut:
+    account = get_account(db, user.id)
+    engine = trading_svc.load_engine(account)
+    try:
+        price = D(str(await market_service().get_price(payload.symbol)))
+    except MarketDataUnavailable as exc:
+        raise HTTPException(status_code=503, detail=f"no price for {payload.symbol}") from exc
+    ref = D(payload.limit_price) if payload.limit_price else price
+    preview = engine.cost_preview(
+        symbol=payload.symbol, side=payload.side, quantity=payload.quantity, reference_price=ref
+    )
+    return CostPreviewOut(**preview.to_dict())
+
+
+@router.post("/reset", response_model=PortfolioOut)
+async def reset_account(
+    user=Depends(require_permission("portfolio:write")), db: Session = Depends(get_db)
+) -> PortfolioOut:
+    account = get_account(db, user.id)
+    engine = trading_svc.load_engine(account)
+    engine.reset(D(account.initial_capital))
+    engine.persist()
+    for row in db.scalars(select(PositionRow).where(PositionRow.account_id == account.id)):
+        db.delete(row)
+    db.flush()
+    trading_svc.reconcile(db, account, engine)
+    record_audit(
+        db, action="portfolio.reset", user_id=user.id, actor=user.email,
+        resource_type="account", resource_id=account.id,
+        detail={"initial_capital": str(account.initial_capital), "simulated": True},
+    )
+    db.flush()
+    return await get_portfolio(user=user, db=db)

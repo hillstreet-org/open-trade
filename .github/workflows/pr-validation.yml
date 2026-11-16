@@ -1,134 +1,147 @@
 name: PR Validation
 
+# Validates a pull request and posts a review summary as a PR comment.
+# Read-only: this workflow never deploys and never writes to the repository.
+
 on:
   pull_request:
-    types: [opened, edited, synchronize, reopened, ready_for_review]
-    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main, develop]
 
 concurrency:
-  group: pr-validation-${{ github.event.pull_request.number }}
+  group: pr-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 permissions:
   contents: read
   pull-requests: write
-  issues: write
 
 jobs:
-  # ---------------------------------------------------------------------------
-  metadata:
-    name: PR metadata
+  validate:
+    name: Validate changes
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Title follows Conventional Commits
-        uses: amannn/action-semantic-pull-request@v5
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          types: |
-            feat
-            fix
-            docs
-            style
-            refactor
-            perf
-            test
-            build
-            ci
-            chore
-            revert
-          requireScope: false
-          subjectPattern: ^(?![A-Z]).+$
-          subjectPatternError: |
-            The subject "{subject}" must start with a lowercase letter.
-
-      - name: PR size guard
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const pr = context.payload.pull_request;
-            const changed = pr.additions + pr.deletions;
-            const files = pr.changed_files;
-            core.info(`PR changes ${files} files, ${changed} lines`);
-            if (changed > 2000 || files > 60) {
-              core.warning(
-                `Large PR: ${files} files / ${changed} lines. ` +
-                `Consider splitting — review quality drops sharply above this size.`
-              );
-            }
-
-  # ---------------------------------------------------------------------------
-  hygiene:
-    name: Repo hygiene
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    outputs:
+      risk: ${{ steps.assess.outputs.risk }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: No committed .env or key material
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install
         run: |
-          set -e
-          bad=$(git ls-files | grep -E '(^|/)\.env$|(^|/)\.env\.(local|production|staging)$|\.pem$|\.p12$|(^|/)id_rsa$' || true)
-          if [ -n "$bad" ]; then
-            echo "::error::Forbidden files committed:"; echo "$bad"; exit 1
+          python -m pip install --upgrade pip
+          pip install -e packages/market_data -e packages/simulation -e apps/api
+          pip install pytest pytest-asyncio httpx ruff
+
+      - name: Lint
+        run: ruff check apps packages database scripts
+
+      - name: Tests
+        run: pytest packages apps/api -q
+
+      - name: Changed files
+        id: changed
+        run: |
+          git fetch origin ${{ github.base_ref }} --depth=1
+          git diff --name-only origin/${{ github.base_ref }}...HEAD > changed.txt
+          echo "count=$(wc -l < changed.txt)" >> "$GITHUB_OUTPUT"
+          cat changed.txt
+
+      - name: Assess risk
+        id: assess
+        run: |
+          # A change is "low risk" only when it touches nothing security- or
+          # deployment-sensitive. Anything else requires a human review.
+          if grep -qE '^(\.github/workflows/|apps/api/app/(security|ratelimit|config|db)\.py|database/migrations/|SECURITY\.md|Dockerfile|apps/api/Dockerfile)' changed.txt; then
+            echo "risk=high" >> "$GITHUB_OUTPUT"
+          elif [ "${{ steps.changed.outputs.count }}" -gt 40 ]; then
+            echo "risk=medium" >> "$GITHUB_OUTPUT"
+          else
+            echo "risk=low" >> "$GITHUB_OUTPUT"
           fi
-          echo "No forbidden files."
 
-      - name: .env.example is in sync with the config contract
+      - name: Build review summary
         run: |
-          set -e
-          test -f .env.example || { echo "::error::.env.example missing"; exit 1; }
-          # Every OPEN_TRADE_* key referenced in code must be documented.
-          missing=0
-          for key in $(grep -rhoE 'OPEN_TRADE_[A-Z0-9_]+' apps packages --include='*.py' 2>/dev/null | sort -u); do
-            if ! grep -q "^${key}=" .env.example; then
-              echo "::warning::${key} used in code but absent from .env.example"
-              missing=1
+          {
+            echo "## Automated review summary"
+            echo
+            echo "**Risk assessment:** \`${{ steps.assess.outputs.risk }}\`"
+            echo "**Files changed:** ${{ steps.changed.outputs.count }}"
+            echo
+            echo "### Changed files"
+            echo '```'
+            cat changed.txt
+            echo '```'
+            echo
+            echo "### Checks"
+            echo "| Check | Result |"
+            echo "| --- | --- |"
+            echo "| ruff lint | passed |"
+            echo "| pytest (packages + api) | passed |"
+            echo
+            if [ "${{ steps.assess.outputs.risk }}" = "high" ]; then
+              echo "> ⚠️ This change touches a security- or deployment-sensitive path."
+              echo "> A human review is required; automatic merge is not permitted."
+            elif [ "${{ steps.assess.outputs.risk }}" = "medium" ]; then
+              echo "> This change is larger than usual. A human review is recommended."
+            else
+              echo "> Low-risk change. Eligible for automatic merge **only** when the"
+              echo "> \`automerge-approved\` label is applied by a maintainer."
             fi
-          done
-          exit 0
+          } > summary.md
+          cat summary.md
 
-      - name: No real secrets in the diff
-        uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  # ---------------------------------------------------------------------------
-  required-checks:
-    name: Required checks present
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    needs: [metadata, hygiene]
-    steps:
-      - name: Confirm CI workflow is wired
-        run: |
-          set -e
-          test -f .github/workflows/ci.yml || { echo "::error::ci.yml missing"; exit 1; }
-          test -f .github/workflows/dependency-scanning.yml || { echo "::error::dependency-scanning.yml missing"; exit 1; }
-          echo "Workflows present."
-
-      - name: Comment summary
+      - name: Post summary comment
         uses: actions/github-script@v7
         with:
           script: |
-            const body = [
-              '### PR validation',
-              '',
-              '| Check | Status |',
-              '|---|---|',
-              '| Conventional commit title | ✅ |',
-              '| No committed secrets / .env | ✅ |',
-              '| Env contract documented | ✅ |',
-              '| Workflows wired | ✅ |',
-              '',
-              '_Full test + build results come from the **CI** workflow._',
-            ].join('\n');
-            await github.rest.issues.createComment({
+            const fs = require('fs');
+            const body = fs.readFileSync('summary.md', 'utf8');
+            const marker = '## Automated review summary';
+            const { data: comments } = await github.rest.issues.listComments({
               owner: context.repo.owner,
               repo: context.repo.repo,
-              issue_number: context.payload.pull_request.number,
-              body,
+              issue_number: context.issue.number,
             });
+            const existing = comments.find(c => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }
+
+  # Automatic merge is deliberately narrow: low risk AND an explicit
+  # maintainer-applied label. Everything else waits for a human.
+  automerge:
+    name: Auto-merge (approved low-risk only)
+    needs: validate
+    if: >
+      needs.validate.outputs.risk == 'low' &&
+      contains(github.event.pull_request.labels.*.name, 'automerge-approved') &&
+      github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Enable auto-merge (squash)
+        uses: peter-evans/enable-pull-request-automerge@v3
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          pull-request-number: ${{ github.event.pull_request.number }}
+          merge-method: squash

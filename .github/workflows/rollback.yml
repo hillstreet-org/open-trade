@@ -1,0 +1,192 @@
+name: Rollback
+
+# Triggered when a deployment fails, or manually. Alerts, investigates, and
+# performs a safe rollback to the last known-good image.
+#
+# "Safe" means: identify the previous good version, redeploy it, verify health,
+# and record the incident. It never force-pushes or rewrites history.
+
+on:
+  workflow_run:
+    workflows: ["Production Release", "Release (staging)"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Environment to roll back"
+        required: true
+        default: staging
+        type: choice
+        options: [staging, production]
+      target_version:
+        description: "Version to roll back to (blank = previous known-good)"
+        required: false
+
+permissions:
+  contents: read
+  packages: read
+  issues: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}/api
+
+jobs:
+  detect:
+    name: Detect failure
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    outputs:
+      environment: ${{ steps.d.outputs.environment }}
+      failed_run: ${{ steps.d.outputs.failed_run }}
+    steps:
+      - id: d
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "environment=${{ github.event.inputs.environment }}" >> "$GITHUB_OUTPUT"
+            echo "failed_run=manual" >> "$GITHUB_OUTPUT"
+          else
+            ENV_NAME="staging"
+            if [ "${{ github.event.workflow_run.name }}" = "Production Release" ]; then
+              ENV_NAME="production"
+            fi
+            echo "environment=$ENV_NAME" >> "$GITHUB_OUTPUT"
+            echo "failed_run=${{ github.event.workflow_run.html_url }}" >> "$GITHUB_OUTPUT"
+          fi
+
+  investigate:
+    name: Investigate
+    needs: detect
+    runs-on: ubuntu-latest
+    outputs:
+      target: ${{ steps.t.outputs.target }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine rollback target
+        id: t
+        run: |
+          if [ -n "${{ github.event.inputs.target_version }}" ]; then
+            TARGET="${{ github.event.inputs.target_version }}"
+          else
+            # Previous known-good = the most recent tag before the current one.
+            CURRENT=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
+            if [ -n "$CURRENT" ]; then
+              TARGET=$(git tag --sort=-creatordate | grep -v "^${CURRENT}$" | head -1)
+            fi
+            if [ -z "$TARGET" ]; then
+              TARGET="staging"   # fall back to the last published staging tag
+            fi
+          fi
+          echo "target=$TARGET" >> "$GITHUB_OUTPUT"
+          echo "Rollback target: $TARGET"
+
+      - name: Collect failure context
+        run: |
+          {
+            echo "## Rollback investigation"
+            echo
+            echo "- **Environment:** ${{ needs.detect.outputs.environment }}"
+            echo "- **Failed run:** ${{ needs.detect.outputs.failed_run }}"
+            echo "- **Rollback target:** ${{ steps.t.outputs.target }}"
+            echo "- **Commit:** \`${{ github.sha }}\`"
+            echo
+            echo "### Recent commits"
+            echo '```'
+            git log --oneline -10
+            echo '```'
+          } > investigation.md
+          cat investigation.md
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rollback-investigation
+          path: investigation.md
+
+  rollback:
+    name: Execute rollback
+    needs: [detect, investigate]
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ needs.detect.outputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify target image exists
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ${{ env.REGISTRY }} -u ${{ github.actor }} --password-stdin
+          if ! docker manifest inspect "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.investigate.outputs.target }}" >/dev/null 2>&1; then
+            echo "::error::Rollback target ${{ needs.investigate.outputs.target }} not found in the registry."
+            exit 1
+          fi
+          echo "Rollback target verified."
+
+      - name: Redeploy previous version
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_SERVICE: ${{ vars.RAILWAY_STAGING_SERVICE }}
+        run: |
+          if [ -z "$RAILWAY_TOKEN" ]; then
+            echo "::error::RAILWAY_TOKEN is not configured; cannot execute the rollback."
+            exit 1
+          fi
+          npm i -g @railway/cli
+          railway redeploy --service "$RAILWAY_SERVICE" --yes
+
+      - name: Verify health after rollback
+        env:
+          API_URL: ${{ vars.STAGING_API_URL }}
+        run: |
+          if [ -z "$API_URL" ]; then
+            echo "::warning::API URL not set; skipping post-rollback health check."
+            exit 0
+          fi
+          for i in $(seq 1 20); do
+            if curl -fsS "$API_URL/api/v1/health" > health.json; then
+              cat health.json
+              echo "Health OK after rollback"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::Service still unhealthy after rollback — escalate."
+          exit 1
+
+  alert:
+    name: Alert
+    needs: [detect, investigate, rollback]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Open an incident issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const env = '${{ needs.detect.outputs.environment }}';
+            const target = '${{ needs.investigate.outputs.target }}';
+            const failed = '${{ needs.detect.outputs.failed_run }}';
+            const ok = '${{ needs.rollback.result }}' === 'success';
+            const body = [
+              `## Deployment failure — ${env}`,
+              '',
+              `- **Failed run:** ${failed}`,
+              `- **Rollback target:** \`${target}\``,
+              `- **Rollback result:** ${ok ? '✅ succeeded' : '❌ failed — manual intervention required'}`,
+              `- **Commit:** \`${context.sha}\``,
+              '',
+              '### Next steps',
+              '1. Read the failed run log.',
+              '2. Confirm the service is healthy on the rolled-back version.',
+              '3. Fix forward on a branch; do not re-deploy the failing commit.',
+            ].join('\n');
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `[rollback] ${env} deployment failed — rolled back to ${target}`,
+              body,
+              labels: ['incident', 'deployment'],
+            });

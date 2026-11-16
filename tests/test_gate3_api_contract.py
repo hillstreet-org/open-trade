@@ -248,13 +248,8 @@ def test_duplicate_client_order_id_does_not_double_fill(client, trader, state_di
     assert len(orders) == 1, f"expected 1 order row, got {len(orders)}"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="DEF-02: persist_new_fills dedupes on (filled_at, quantity); SQLite "
-    "returns filled_at tz-naive so the key never matches and every reconcile "
-    "re-inserts the same fill (1 order -> 4 fill rows observed).",
-)
 def test_duplicate_client_order_id_creates_exactly_one_fill_row(client, trader, state_dir):
+    """DEF-02 FIXED: the dedupe key normalises filled_at across the tz round trip."""
     payload = {
         "symbol": "BTCUSDT",
         "side": "buy",

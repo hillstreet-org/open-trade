@@ -1,0 +1,185 @@
+"use client";
+
+import type {
+  AgentConfig,
+  AgentEvent,
+  AgentRun,
+  Analytics,
+  Backtest,
+  Candle,
+  CostPreview,
+  Fill,
+  Health,
+  Integration,
+  LedgerEntry,
+  MarketOverview,
+  Notification,
+  Order,
+  Portfolio,
+  RiskEvent,
+  RiskSummary,
+  Setting,
+  Strategy,
+  Trade,
+  User,
+} from "./types";
+
+const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1";
+const TOKEN_KEY = "open_trade_token";
+const REFRESH_KEY = "open_trade_refresh";
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function getToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem(TOKEN_KEY);
+}
+
+export function setTokens(access: string, refresh: string) {
+  window.localStorage.setItem(TOKEN_KEY, access);
+  window.localStorage.setItem(REFRESH_KEY, refresh);
+}
+
+export function clearTokens() {
+  window.localStorage.removeItem(TOKEN_KEY);
+  window.localStorage.removeItem(REFRESH_KEY);
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = getToken();
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(init.headers as Record<string, string>),
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const res = await fetch(`${BASE}${path}`, { ...init, headers, cache: "no-store" });
+  if (res.status === 401 && typeof window !== "undefined") {
+    clearTokens();
+    if (!window.location.pathname.startsWith("/login")) window.location.href = "/login";
+  }
+  if (!res.ok) {
+    let detail = res.statusText;
+    try {
+      const body = await res.json();
+      detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
+    } catch {
+      /* non-JSON error body */
+    }
+    throw new ApiError(res.status, detail);
+  }
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+const get = <T,>(p: string) => request<T>(p);
+const post = <T,>(p: string, body?: unknown) =>
+  request<T>(p, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
+const patch = <T,>(p: string, body: unknown) =>
+  request<T>(p, { method: "PATCH", body: JSON.stringify(body) });
+const put = <T,>(p: string, body: unknown) =>
+  request<T>(p, { method: "PUT", body: JSON.stringify(body) });
+const del = <T,>(p: string) => request<T>(p, { method: "DELETE" });
+
+export const api = {
+  // auth
+  register: (body: { email: string; password: string; display_name?: string; initial_capital_php?: string }) =>
+    post<{ access_token: string; refresh_token: string; user: User }>("/auth/register", body),
+  login: (body: { email: string; password: string }) =>
+    post<{ access_token: string; refresh_token: string; user: User }>("/auth/login", body),
+  me: () => get<User>("/auth/me"),
+
+  // market
+  marketOverview: () => get<MarketOverview>("/market/overview"),
+  candles: (symbol: string, interval = "1h", limit = 200) =>
+    get<Candle[]>(`/market/candles?symbol=${symbol}&interval=${interval}&limit=${limit}`),
+  quality: (interval = "1h") =>
+    get<{ symbol: string; interval: string; score: string; passed: boolean; gap_count: number; issues: string[] }[]>(
+      `/market/quality?interval=${interval}`,
+    ),
+
+  // portfolio
+  portfolio: () => get<Portfolio>("/portfolio"),
+  orders: (limit = 50) => get<Order[]>(`/portfolio/orders?limit=${limit}`),
+  fills: (limit = 50) => get<Fill[]>(`/portfolio/fills?limit=${limit}`),
+  ledger: (limit = 100) => get<LedgerEntry[]>(`/portfolio/ledger?limit=${limit}`),
+  placeOrder: (body: {
+    symbol: string;
+    side: "buy" | "sell";
+    quantity: string;
+    order_type?: "market" | "limit";
+    limit_price?: string;
+  }) => post<Order>("/portfolio/orders", body),
+  cancelOrder: (id: string) => del<Order>(`/portfolio/orders/${id}`),
+  costPreview: (body: { symbol: string; side: "buy" | "sell"; quantity: string }) =>
+    post<CostPreview>("/portfolio/cost-preview", body),
+  resetPortfolio: () => post<Portfolio>("/portfolio/reset"),
+
+  // agent
+  agentConfig: () => get<AgentConfig>("/agent/config"),
+  updateAgentConfig: (body: Partial<AgentConfig>) => patch<AgentConfig>("/agent/config", body),
+  runAgent: (objective = "") => post<AgentRun>(`/agent/run?objective=${encodeURIComponent(objective)}`),
+  agentRuns: (limit = 20) => get<AgentRun[]>(`/agent/runs?limit=${limit}`),
+  agentEvents: (limit = 50) => get<AgentEvent[]>(`/agent/events?limit=${limit}`),
+  agentQueue: () => get<Record<string, number>>("/agent/queue"),
+  killSwitch: (engage: boolean) => post<AgentConfig>(`/agent/kill-switch?engage=${engage}`),
+
+  // strategies
+  strategies: () => get<Strategy[]>("/strategies"),
+  createStrategy: (body: {
+    name: string;
+    kind: string;
+    description?: string;
+    params?: Record<string, unknown>;
+    symbols?: string[];
+    interval?: string;
+  }) => post<Strategy>("/strategies", body),
+  deleteStrategy: (id: string) => del<void>(`/strategies/${id}`),
+  backtest: (body: {
+    symbol: string;
+    interval?: string;
+    kind?: string;
+    params?: Record<string, unknown>;
+    bars?: number;
+  }) => post<Backtest>("/strategies/backtest", body),
+  backtests: (limit = 20) => get<Backtest[]>(`/strategies/backtests?limit=${limit}`),
+
+  // risk
+  riskSummary: () => get<RiskSummary>("/risk/summary"),
+  riskEvents: (limit = 50) => get<RiskEvent[]>(`/risk/events?limit=${limit}`),
+  acknowledgeRisk: (id: string) => post<RiskEvent>(`/risk/events/${id}/acknowledge`),
+
+  // analytics + journal
+  analytics: () => get<Analytics>("/analytics"),
+  journal: (limit = 100) => get<Trade[]>(`/journal?limit=${limit}`),
+  updateJournal: (id: string, body: { notes: string; tags: string[] }) =>
+    patch<Trade>(`/journal/${id}`, body),
+
+  // notifications
+  notifications: (unreadOnly = false) =>
+    get<Notification[]>(`/notifications?unread_only=${unreadOnly}`),
+  markRead: (id: string) => post<Notification>(`/notifications/${id}/read`),
+  markAllRead: () => post<void>("/notifications/read-all"),
+
+  // integrations
+  integrationCatalog: () =>
+    get<{ provider: string; display_name: string; description: string }[]>("/integrations/catalog"),
+  integrations: () => get<Integration[]>("/integrations"),
+  connectIntegration: (provider: string) => post<Integration>(`/integrations/${provider}/connect`),
+  updateIntegration: (id: string, body: { enabled?: boolean; display_name?: string }) =>
+    patch<Integration>(`/integrations/${id}`, body),
+  disconnectIntegration: (id: string) => del<void>(`/integrations/${id}`),
+
+  // settings
+  settings: () => get<Setting[]>("/settings"),
+  saveSetting: (key: string, value: unknown) => put<Setting>("/settings", { key, value }),
+
+  // health
+  health: () => get<Health>("/health"),
+};

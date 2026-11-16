@@ -1,0 +1,127 @@
+name: Production Release
+
+# Production deploys only from a tag, only after the required checks pass, and
+# only with an explicit human approval on the `production` environment.
+# The environment's protection rules are what enforce the approval — configure
+# required reviewers on the `production` environment in repository settings.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to promote (must already exist as a published image tag)"
+        required: true
+
+concurrency:
+  group: release-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}/api
+
+jobs:
+  preflight:
+    name: Preflight checks
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - id: v
+        run: |
+          if [ "${{ github.event_name }}" = "release" ]; then
+            VERSION="${{ github.event.release.tag_name }}"
+          else
+            VERSION="${{ github.event.inputs.version }}"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Promoting version: $VERSION"
+
+      - name: Verify the image tag exists
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ${{ env.REGISTRY }} -u ${{ github.actor }} --password-stdin
+          if ! docker manifest inspect "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.v.outputs.version }}" >/dev/null 2>&1; then
+            echo "::error::Image tag ${{ steps.v.outputs.version }} does not exist in the registry."
+            exit 1
+          fi
+          echo "Image tag verified."
+
+      - name: Verify required checks passed on the commit
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const sha = context.sha;
+            const { data } = await github.rest.repos.getCombinedStatusForRef({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              ref: sha,
+            });
+            console.log(`Combined state for ${sha}: ${data.state}`);
+            if (data.state === 'failure' || data.state === 'error') {
+              core.setFailed(`Required checks did not pass on ${sha} (state=${data.state}).`);
+            }
+
+  deploy-production:
+    name: Deploy production
+    needs: preflight
+    runs-on: ubuntu-latest
+    # The `production` environment must have required reviewers configured.
+    # That is the approval gate; this job cannot start until it is satisfied.
+    environment:
+      name: production
+      url: ${{ vars.PRODUCTION_API_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy to Railway (production)
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_SERVICE: ${{ vars.RAILWAY_PRODUCTION_SERVICE }}
+        run: |
+          if [ -z "$RAILWAY_TOKEN" ]; then
+            echo "::error::RAILWAY_TOKEN is not configured."
+            exit 1
+          fi
+          npm i -g @railway/cli
+          railway up --service "$RAILWAY_SERVICE" --environment production --detach
+
+      - name: Verify production health
+        env:
+          PRODUCTION_API_URL: ${{ vars.PRODUCTION_API_URL }}
+        run: |
+          if [ -z "$PRODUCTION_API_URL" ]; then
+            echo "::warning::PRODUCTION_API_URL is not set; skipping the health check."
+            exit 0
+          fi
+          for i in $(seq 1 20); do
+            if curl -fsS "$PRODUCTION_API_URL/api/v1/health" > health.json; then
+              cat health.json
+              python -c "import json,sys; d=json.load(open('health.json')); sys.exit(0 if d.get('status')=='ok' else 1)"
+              echo "Production health OK"
+              exit 0
+            fi
+            echo "waiting for production ($i/20)..."
+            sleep 15
+          done
+          echo "::error::Production did not become healthy. Rollback workflow will be triggered."
+          exit 1
+
+      - name: Record release
+        run: |
+          {
+            echo "### Production release"
+            echo
+            echo "- Version: \`${{ needs.preflight.outputs.version }}\`"
+            echo "- Commit: \`${{ github.sha }}\`"
+            echo "- Approved and triggered by: @${{ github.actor }}"
+          } >> "$GITHUB_STEP_SUMMARY"

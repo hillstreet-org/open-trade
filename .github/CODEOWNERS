@@ -1,0 +1,10 @@
+# Default owners for everything in the repository.
+*                       @hillstreet-ph/maintainers
+
+# Security-sensitive surfaces require an explicit review.
+/SECURITY.md            @hillstreet-ph/maintainers
+/.github/workflows/     @hillstreet-ph/maintainers
+/apps/api/app/security.py   @hillstreet-ph/maintainers
+/apps/api/app/ratelimit.py  @hillstreet-ph/maintainers
+/apps/api/app/config.py     @hillstreet-ph/maintainers
+/database/migrations/       @hillstreet-ph/maintainers

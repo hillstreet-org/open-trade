@@ -118,30 +118,24 @@ def test_ws_event_missing_required_fields_is_dropped():
 
 
 @pytest.mark.asyncio
-async def test_missing_price_falls_back_to_offline_reference():
-    """OBSERVED BEHAVIOUR (see DEF-01).
+async def test_missing_price_does_not_fall_back_to_offline_reference():
+    """DEF-01 FIXED.
 
-    ``get_price`` does NOT raise when upstream is dead: ``get_tickers`` always
-    synthesises an ``offline-reference`` ticker, so the price is returned. This
-    makes the ``except MarketDataUnavailable -> 503`` branch in
-    ``routers/portfolio.py`` unreachable, and lets an order fill at a synthetic
-    price. Recorded here as evidence, not as desired behaviour.
+    ``get_price`` must never return a synthetic ``offline-reference`` price: a
+    paper order may only fill at a price actually observed on the exchange. The
+    dashboard still gets the labelled offline feed through ``get_tickers``.
     """
     svc = MarketDataService(MarketConfig(symbols=("BTCUSDT",)))
     svc.rest.ticker_24h = _raise_api_error
     svc.rest.klines = _raise_api_error
-    price = await svc.get_price("BTCUSDT")
-    assert price > 0
-    assert svc._tickers["BTCUSDT"].source == "offline-reference"
+    with pytest.raises(MarketDataUnavailable):
+        await svc.get_price("BTCUSDT")
+    # The offline feed is still available for rendering, and still labelled.
+    tickers = await svc.get_tickers(["BTCUSDT"])
+    assert tickers[0].source == "offline-reference"
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(
-    strict=True,
-    reason="DEF-01: get_price never raises MarketDataUnavailable, so the 503 "
-    "no-price guard in routers/portfolio.py is dead code and orders can fill "
-    "at synthetic offline-reference prices.",
-)
 async def test_missing_price_raises_market_data_unavailable():
     svc = MarketDataService(MarketConfig(symbols=("BTCUSDT",)))
     svc.rest.ticker_24h = _raise_api_error

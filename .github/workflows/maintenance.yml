@@ -1,0 +1,182 @@
+name: Scheduled Maintenance
+
+# Weekly maintenance sweep: dependency freshness, backup verification,
+# database health, and configuration drift.
+#
+# Every check reports into the run summary. Checks that cannot run because a
+# secret is missing say so explicitly rather than passing silently.
+
+on:
+  schedule:
+    # Mondays at 02:00 UTC (10:00 Asia/Manila).
+    - cron: "0 2 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  dependencies:
+    name: Dependency freshness
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Python outdated packages
+        run: |
+          python -m pip install --upgrade pip pip-audit
+          pip install -e packages/market_data -e packages/simulation -e apps/api
+          echo "### Python dependency audit" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          pip-audit --desc 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: npm outdated
+        working-directory: apps/web
+        run: |
+          echo "### npm outdated" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          npm outdated 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+  database-health:
+    name: Database health
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e packages/market_data -e packages/simulation -e apps/api
+
+      - name: Migration state
+        env:
+          OPEN_TRADE_DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          echo "### Migration state" >> "$GITHUB_STEP_SUMMARY"
+          if [ -z "$OPEN_TRADE_DATABASE_URL" ]; then
+            echo "::warning::DATABASE_URL secret is not configured; skipping the migration check."
+            echo "_Skipped: DATABASE_URL is not configured._" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          alembic current 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          alembic heads 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Connectivity and size
+        env:
+          OPEN_TRADE_DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -z "$OPEN_TRADE_DATABASE_URL" ]; then
+            echo "_Skipped: DATABASE_URL is not configured._" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python - <<'PY' 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          import os
+          from sqlalchemy import create_engine, text
+          url = os.environ["OPEN_TRADE_DATABASE_URL"]
+          engine = create_engine(url)
+          with engine.connect() as c:
+              print("### Database health")
+              print("| Metric | Value |")
+              print("| --- | --- |")
+              print(f"| Server version | {c.execute(text('select version()')).scalar()[:60]} |")
+              print(f"| Database size | {c.execute(text('select pg_size_pretty(pg_database_size(current_database()))')).scalar()} |")
+              print(f"| Active connections | {c.execute(text('select count(*) from pg_stat_activity')).scalar()} |")
+              print(f"| Tables | {c.execute(text(\"select count(*) from information_schema.tables where table_schema='public'\")).scalar()} |")
+          PY
+
+  backups:
+    name: Backup verification
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Supabase backups
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+        run: |
+          echo "### Backup verification" >> "$GITHUB_STEP_SUMMARY"
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ] || [ -z "$SUPABASE_PROJECT_REF" ]; then
+            echo "::warning::SUPABASE_ACCESS_TOKEN or SUPABASE_PROJECT_REF is not configured; skipping."
+            echo "_Skipped: Supabase credentials are not configured._" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          RESPONSE=$(curl -sS -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+            "https://api.supabase.com/v1/projects/$SUPABASE_PROJECT_REF/database/backups")
+          echo '```json' >> "$GITHUB_STEP_SUMMARY"
+          echo "$RESPONSE" | head -c 2000 >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          COUNT=$(echo "$RESPONSE" | jq 'length' 2>/dev/null || echo 0)
+          if [ "$COUNT" -eq 0 ]; then
+            echo "::warning::No backups reported for the project. Verify the backup schedule."
+          fi
+
+  config-drift:
+    name: Configuration drift
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compare deployed config against the template
+        env:
+          API_URL: ${{ vars.PRODUCTION_API_URL }}
+        run: |
+          echo "### Configuration drift" >> "$GITHUB_STEP_SUMMARY"
+          if [ -z "$API_URL" ]; then
+            echo "_Skipped: PRODUCTION_API_URL is not configured._" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # The health endpoint reports the effective environment and whether
+          # the service is in simulated (paper-trading) mode. A production
+          # service that reports simulated=false is a drift alarm.
+          curl -fsS "$API_URL/api/v1/health" -o health.json || {
+            echo "::error::Could not reach the production health endpoint."
+            exit 1
+          }
+          cat health.json
+          python - <<'PY' 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          import json
+          d = json.load(open("health.json"))
+          print("| Field | Value |")
+          print("| --- | --- |")
+          for k in ("status", "environment", "version", "simulated"):
+              print(f"| {k} | {d.get(k, 'n/a')} |")
+          if d.get("simulated") is not True:
+              raise SystemExit("DRIFT: production is not reporting simulated=true")
+          PY
+
+      - name: Open an issue if drift was detected
+        if: failure()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: '[maintenance] Configuration drift detected',
+              body: [
+                'The scheduled maintenance run detected configuration drift.',
+                '',
+                `Run: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+                '',
+                'Review the run summary for the specific check that failed.',
+              ].join('\n'),
+              labels: ['maintenance', 'drift'],
+            });

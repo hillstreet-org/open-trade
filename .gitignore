@@ -1,45 +1,16 @@
-# --- Secrets (NEVER commit) ---
-.env
-.env.*
-!.env.example
-*.pem
-*.p12
-*.key
-id_rsa*
-
-# --- Python ---
-__pycache__/
-*.py[cod]
-*.egg-info/
-.venv/
-venv/
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-htmlcov/
-.coverage
-coverage.xml
-reports/
-
-# --- Node ---
-node_modules/
-.next/
-out/
-.turbo/
-*.tsbuildinfo
-npm-debug.log*
-
-# --- Runtime state (simulation snapshot + journal) ---
-data/
-state/
+node_modules
+.next
+out
+__pycache__
+*.pyc
+.venv
 *.db
-*.sqlite
-*.sqlite3
-*.jsonl
-
-# --- OS / editor ---
+*.db-wal
+*.db-shm
+var/
+.env
 .DS_Store
-Thumbs.db
-.idea/
-.vscode/
-*.swp
+*.egg-info
+.v/
+.v
+*.tsbuildinfo

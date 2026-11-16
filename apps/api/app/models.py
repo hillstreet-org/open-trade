@@ -1,0 +1,535 @@
+"""SQLAlchemy models for Open Trade.
+
+Schema design notes
+-------------------
+* **Money is stored as ``Numeric(28, 8)``**, never float. The simulation engine
+  works in ``Decimal``; the database must not silently round it.
+* **Every table that holds a user's data carries ``user_id``** and every query
+  filters on it. There is no cross-user read path.
+* **``simulated`` is a column, not a convention.** Any row that represents a
+  virtual balance, order or fill is flagged, so an export can never be mistaken
+  for real trading records.
+* **Audit rows are append-only** and hash-chained (``prev_hash``/``hash``), so
+  tampering is detectable.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .db import Base
+
+MONEY = Numeric(28, 8)
+QTY = Numeric(28, 8)
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def new_id(prefix: str) -> str:
+    return f"{prefix}_{uuid.uuid4().hex[:20]}"
+
+
+class TimestampMixin:
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False, index=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
+# ---------------------------------------------------------------------------
+# Identity & access
+# ---------------------------------------------------------------------------
+
+
+class User(Base, TimestampMixin):
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("usr"))
+    email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
+    display_name: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[str] = mapped_column(String(32), nullable=False, default="trader")
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    accounts: Mapped[list["TradingAccount"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+
+
+class RefreshToken(Base):
+    __tablename__ = "refresh_tokens"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("rtk"))
+    user_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    token_hash: Mapped[str] = mapped_column(String(128), nullable=False, unique=True, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# ---------------------------------------------------------------------------
+# Trading account (one virtual portfolio per user)
+# ---------------------------------------------------------------------------
+
+
+class TradingAccount(Base, TimestampMixin):
+    """A virtual paper-trading account.
+
+    ``initial_capital_php`` is the funding amount in pesos; ``initial_capital``
+    is the USDT equivalent at the rate recorded in ``funding_fx_rate``. Both are
+    kept so the dashboard can show the peso figure the user actually chose.
+    """
+
+    __tablename__ = "trading_accounts"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("acct"))
+    user_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False, default="Paper Account")
+    base_currency: Mapped[str] = mapped_column(String(12), nullable=False, default="USDT")
+    display_currency: Mapped[str] = mapped_column(String(12), nullable=False, default="PHP")
+
+    initial_capital_php: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("500"))
+    initial_capital: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
+    funding_fx_rate: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("58.5"))
+    funding_fx_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    cash: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
+    realized_pnl: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
+    fees_paid: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
+
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+    user: Mapped[User] = relationship(back_populates="accounts")
+    positions: Mapped[list["Position"]] = relationship(
+        back_populates="account", cascade="all, delete-orphan"
+    )
+
+
+class Position(Base, TimestampMixin):
+    __tablename__ = "positions"
+    __table_args__ = (UniqueConstraint("account_id", "symbol", name="uq_position_account_symbol"),)
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("pos"))
+    account_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("trading_accounts.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    symbol: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    quantity: Mapped[Decimal] = mapped_column(QTY, nullable=False, default=Decimal("0"))
+    average_cost: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
+    realized_pnl: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
+    fees_paid: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
+    last_mark: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
+    opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+    account: Mapped[TradingAccount] = relationship(back_populates="positions")
+
+
+# ---------------------------------------------------------------------------
+# Orders, fills, ledger
+# ---------------------------------------------------------------------------
+
+
+class Order(Base, TimestampMixin):
+    __tablename__ = "orders"
+    __table_args__ = (
+        UniqueConstraint("account_id", "client_order_id", name="uq_order_account_client_id"),
+        Index("ix_orders_account_created", "account_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("ord"))
+    account_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("trading_accounts.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    client_order_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    symbol: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    side: Mapped[str] = mapped_column(String(8), nullable=False)
+    order_type: Mapped[str] = mapped_column(String(12), nullable=False, default="market")
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending", index=True)
+
+    quantity: Mapped[Decimal] = mapped_column(QTY, nullable=False)
+    limit_price: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    filled_quantity: Mapped[Decimal] = mapped_column(QTY, nullable=False, default=Decimal("0"))
+    average_fill_price: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
+    fee_paid: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
+    slippage_paid: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
+
+    reference_price: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    reject_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    strategy_id: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
+    source: Mapped[str] = mapped_column(String(24), nullable=False, default="manual")
+    simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class Fill(Base):
+    __tablename__ = "fills"
+    __table_args__ = (Index("ix_fills_account_time", "account_id", "filled_at"),)
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("fil"))
+    account_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("trading_accounts.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    order_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("orders.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    symbol: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    side: Mapped[str] = mapped_column(String(8), nullable=False)
+    quantity: Mapped[Decimal] = mapped_column(QTY, nullable=False)
+    price: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    notional: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    fee: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
+    slippage: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
+    filled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class LedgerEntry(Base):
+    """Append-only cash ledger. ``seq`` is per-account and monotonic."""
+
+    __tablename__ = "ledger_entries"
+    __table_args__ = (
+        UniqueConstraint("account_id", "seq", name="uq_ledger_account_seq"),
+        Index("ix_ledger_account_time", "account_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("led"))
+    account_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("trading_accounts.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    entry_type: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    amount: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    balance_after: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    symbol: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    quantity: Mapped[Decimal | None] = mapped_column(QTY, nullable=True)
+    reference: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    memo: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class TradeRecord(Base, TimestampMixin):
+    """A closed round-trip, used by the journal and win-rate stats."""
+
+    __tablename__ = "trade_records"
+    __table_args__ = (Index("ix_trades_account_closed", "account_id", "closed_at"),)
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("trd"))
+    account_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("trading_accounts.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    symbol: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    side: Mapped[str] = mapped_column(String(8), nullable=False)
+    quantity: Mapped[Decimal] = mapped_column(QTY, nullable=False)
+    entry_price: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    exit_price: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    realized_pnl: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    fees: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
+    return_pct: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    closed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    strategy_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    tags: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class EquitySnapshot(Base):
+    """Periodic mark-to-market point, written by the scheduler."""
+
+    __tablename__ = "equity_snapshots"
+    __table_args__ = (Index("ix_equity_account_time", "account_id", "as_of"),)
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("eqs"))
+    account_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("trading_accounts.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    as_of: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    cash: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    positions_value: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    equity: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    realized_pnl: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
+    unrealized_pnl: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
+    fx_rate: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("58.5"))
+    equity_php: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
+    simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+# ---------------------------------------------------------------------------
+# Strategies & backtests
+# ---------------------------------------------------------------------------
+
+
+class Strategy(Base, TimestampMixin):
+    __tablename__ = "strategies"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("stg"))
+    user_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    kind: Mapped[str] = mapped_column(String(40), nullable=False, default="sma_crossover")
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    params: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    symbols: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    interval: Mapped[str] = mapped_column(String(8), nullable=False, default="1h")
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class BacktestRun(Base, TimestampMixin):
+    __tablename__ = "backtest_runs"
+    __table_args__ = (Index("ix_backtests_user_created", "user_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("btr"))
+    user_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    strategy_id: Mapped[str | None] = mapped_column(
+        String(40), ForeignKey("strategies.id", ondelete="SET NULL"), nullable=True
+    )
+    symbol: Mapped[str] = mapped_column(String(24), nullable=False)
+    interval: Mapped[str] = mapped_column(String(8), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="queued", index=True)
+    initial_capital: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    final_equity: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
+    bars_processed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    metrics: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    equity_curve: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    trades: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    data_quality: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+# ---------------------------------------------------------------------------
+# AI agent
+# ---------------------------------------------------------------------------
+
+
+class AgentRun(Base, TimestampMixin):
+    """One agent decision cycle. The agent proposes; the engine disposes."""
+
+    __tablename__ = "agent_runs"
+    __table_args__ = (Index("ix_agent_runs_user_created", "user_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("run"))
+    user_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    account_id: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="queued", index=True)
+    trigger: Mapped[str] = mapped_column(String(40), nullable=False, default="manual")
+    objective: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    model: Mapped[str] = mapped_column(String(64), nullable=False, default="deterministic-v1")
+    proposals: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    decisions: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    reasoning: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    tokens_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    cost_usd: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class AgentEvent(Base):
+    """Durable event queue for the agent orchestrator.
+
+    States: ``queued`` -> ``processing`` -> ``done`` | ``failed`` | ``dead``.
+    ``attempts`` and ``available_at`` implement exponential backoff; a row that
+    exceeds ``max_attempts`` moves to ``dead`` rather than retrying forever.
+    """
+
+    __tablename__ = "agent_events"
+    __table_args__ = (
+        Index("ix_agent_events_status_available", "status", "available_at"),
+        Index("ix_agent_events_user_created", "user_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("evt"))
+    user_id: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    account_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    event_type: Mapped[str] = mapped_column(String(48), nullable=False, index=True)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="queued", index=True)
+    priority: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
+    available_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    locked_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AgentConfig(Base, TimestampMixin):
+    """Per-user agent settings. One row per user."""
+
+    __tablename__ = "agent_configs"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("agc"))
+    user_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, unique=True, index=True
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    autonomy_level: Mapped[str] = mapped_column(String(24), nullable=False, default="suggest")
+    max_position_pct: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("25"))
+    max_daily_trades: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
+    require_approval: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    allowed_symbols: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    kill_switch: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+# ---------------------------------------------------------------------------
+# Risk, notifications, audit, integrations
+# ---------------------------------------------------------------------------
+
+
+class RiskEvent(Base):
+    __tablename__ = "risk_events"
+    __table_args__ = (Index("ix_risk_account_time", "account_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("rsk"))
+    account_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("trading_accounts.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    severity: Mapped[str] = mapped_column(String(16), nullable=False, default="info", index=True)
+    rule: Mapped[str] = mapped_column(String(64), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    observed_value: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    threshold_value: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
+    acknowledged: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    __table_args__ = (Index("ix_notifications_user_time", "user_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("ntf"))
+    user_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    category: Mapped[str] = mapped_column(String(32), nullable=False, default="system", index=True)
+    severity: Mapped[str] = mapped_column(String(16), nullable=False, default="info")
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    link: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class AuditLog(Base):
+    """Hash-chained audit trail.
+
+    ``hash = sha256(prev_hash + canonical_json(payload))``. Any edit to a row
+    breaks the chain from that point on, which ``/audit/verify`` detects.
+    """
+
+    __tablename__ = "audit_logs"
+    __table_args__ = (Index("ix_audit_user_time", "user_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("aud"))
+    seq: Mapped[int] = mapped_column(Integer, nullable=False, unique=True, index=True)
+    user_id: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
+    actor: Mapped[str] = mapped_column(String(64), nullable=False, default="system")
+    action: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    resource_type: Mapped[str] = mapped_column(String(48), nullable=False, default="")
+    resource_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    outcome: Mapped[str] = mapped_column(String(16), nullable=False, default="success")
+    ip_address: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    user_agent: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    detail: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    prev_hash: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    hash: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class Integration(Base, TimestampMixin):
+    """A connected third-party service.
+
+    Only a ``connection_ref`` is stored - never a token. The actual credential
+    lives with the provider (Composio / Open Connect) and is fetched at call
+    time by the Tool Gateway.
+    """
+
+    __tablename__ = "integrations"
+    __table_args__ = (UniqueConstraint("user_id", "provider", name="uq_integration_user_provider"),)
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("int"))
+    user_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    provider: Mapped[str] = mapped_column(String(48), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="disconnected")
+    connection_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    scopes: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    last_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class Setting(Base, TimestampMixin):
+    """Per-user key/value preferences (theme, risk limits, display currency)."""
+
+    __tablename__ = "settings"
+    __table_args__ = (UniqueConstraint("user_id", "key", name="uq_setting_user_key"),)
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("set"))
+    user_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    key: Mapped[str] = mapped_column(String(64), nullable=False)
+    value: Mapped[Any] = mapped_column(JSON, nullable=False, default=dict)
+
+
+class MarketDataQuality(Base):
+    """Persisted data-quality reports so degradation is auditable over time."""
+
+    __tablename__ = "market_data_quality"
+    __table_args__ = (Index("ix_quality_symbol_time", "symbol", "checked_at"),)
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("mdq"))
+    symbol: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    interval: Mapped[str] = mapped_column(String(8), nullable=False)
+    score: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    passed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    candle_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    gap_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    issues: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

@@ -1,0 +1,199 @@
+# Deployment Runbook
+
+Target architecture:
+
+```
+Cloudflare Pages  ──HTTPS──▶  Railway (API + worker)  ──▶  Supabase (Postgres + Auth)
+        ▲                              │
+        │                              ├──▶ Sentry (errors)
+   GitHub Actions ─────────────────────┴──▶ Linear (issues)
+   (control plane)
+```
+
+Paper trading only. No live order path exists in this codebase.
+
+---
+
+## 1. Prerequisites
+
+| Thing | Where it comes from |
+| --- | --- |
+| GitHub repo | `hillstreet-ph/open-trade` (private) |
+| Railway project | `open-trade`, services `api` and `worker` |
+| Supabase project | dedicated to Open Trade — **not** `open-platform` / `open-operations` |
+| Cloudflare Pages project | `open-trade-web` |
+| Sentry project | `open-trade` under the `hillstreet` org |
+| Linear team | the Open Trade team |
+
+## 2. Required GitHub configuration
+
+### Repository secrets
+
+| Secret | Used by | Notes |
+| --- | --- | --- |
+| `RAILWAY_TOKEN` | release, production, rollback | project-scoped Railway token |
+| `LINEAR_API_KEY` | incident | Linear personal API key |
+| `DATABASE_URL` | maintenance | Postgres connection string (pooler host) |
+| `SUPABASE_ACCESS_TOKEN` | maintenance | for backup verification |
+| `SENTRY_AUTH_TOKEN` | optional | only if uploading source maps |
+
+`GITHUB_TOKEN` is provided automatically.
+
+### Repository variables
+
+| Variable | Example |
+| --- | --- |
+| `STAGING_API_URL` | `https://open-trade-api-staging.up.railway.app` |
+| `PRODUCTION_API_URL` | `https://api.open-trade.example` |
+| `RAILWAY_STAGING_SERVICE` | `api` |
+| `RAILWAY_PRODUCTION_SERVICE` | `api` |
+| `LINEAR_TEAM_ID` | the team UUID |
+| `SUPABASE_PROJECT_REF` | the project ref |
+| `NEXT_PUBLIC_API_BASE_URL` | the API origin |
+
+### Environments
+
+Create two GitHub environments:
+
+- **staging** — no protection rules.
+- **production** — **required reviewers** (at least one), and restrict
+  deployment branches to tags. This is the approval gate for
+  `production.yml`; without it the workflow has no human checkpoint.
+
+### Branch protection on `main`
+
+Required status check: **`CI OK`** (the aggregate job in `ci.yml`).
+Also enable: require a pull request before merging, require at least one
+approval, dismiss stale approvals, and require conversation resolution.
+
+## 3. Railway
+
+Two services in the `open-trade` project, both built from this repository.
+
+**API service**
+- Config file: `railway.json`
+- Start: `alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+- Health check: `/api/v1/health`
+- Restart policy: `ON_FAILURE`, 5 retries (10 in production)
+
+**Worker service**
+- Config file: `railway.worker.json`
+- Start: `python -m app.worker`
+- No public HTTP; it owns the periodic scheduler work.
+
+**Persistent storage.** Attach a volume to the API service at `/app/var/state`
+only if you are running SQLite. With Supabase Postgres (the intended
+production setup) no volume is needed — the database is external.
+
+**Environment variables** (both services): everything in `.env.example` that
+applies, with real values. At minimum:
+
+```
+OPEN_TRADE_ENVIRONMENT=production
+OPEN_TRADE_DEBUG=false
+OPEN_TRADE_DATABASE_URL=postgresql+psycopg://...   # Supabase pooler
+OPEN_TRADE_JWT_SECRET=<48-byte random>
+OPEN_TRADE_CORS_ORIGINS=https://<pages-domain>
+OPEN_TRADE_TRUSTED_PROXY_COUNT=1
+OPEN_TRADE_SENTRY_DSN=https://...
+```
+
+The API **refuses to boot** in production if the JWT secret is the development
+default, is shorter than 32 characters, if debug is on, or if CORS contains a
+wildcard. That is intentional: a misconfigured deploy fails loudly.
+
+### Estimated cost
+
+Railway bills by usage (vCPU-minute, GB-minute) on the Hobby plan, with a
+$5/month minimum that includes $5 of usage credit.
+
+| Service | Shape | Est. monthly |
+| --- | --- | --- |
+| API | 0.5 vCPU / 512 MB, always on | ~$5–8 |
+| Worker | 0.25 vCPU / 256 MB, always on | ~$3–5 |
+| Volume (only if SQLite) | 1 GB | ~$0.25 |
+| **Total** | | **~$8–13 / month** |
+
+These are estimates from Railway's published usage rates, not a quote.
+**Provisioning paid resources requires explicit approval** — see
+`docs/INTEGRATIONS.md` for the current status of each platform.
+
+## 4. Supabase
+
+1. Create a **new** project (do not reuse `open-platform` or `open-operations`).
+2. Copy the connection string. Use the **pooler** host for the API and worker.
+3. Apply migrations:
+
+```bash
+export OPEN_TRADE_DATABASE_URL="postgresql+psycopg://..."`
+alembic upgrade head
+```
+
+4. Verify:
+
+```sql
+select count(*) from information_schema.tables where table_schema = 'public';
+-- expect 21
+```
+
+5. Auth: the API issues its own JWTs (`apps/api/app/security.py`). Supabase Auth
+   is available for the frontend session layer; the two must not both be treated
+   as the source of truth for API authorization. The API validates its own token.
+
+## 5. Cloudflare Pages
+
+- Project: `open-trade-web`
+- Build command: `npm ci && npm run build`
+- Build output: `apps/web/out`
+- Root directory: `apps/web`
+- Environment: `NEXT_PUBLIC_API_BASE_URL` = the Railway API origin
+
+`apps/web/wrangler.toml` sets the security headers (HSTS, `X-Frame-Options`,
+`nosniff`, referrer policy) and immutable caching for `/_next/static/*`.
+
+After the first deploy, add the Pages domain to `OPEN_TRADE_CORS_ORIGINS` on
+Railway and redeploy the API.
+
+## 6. Release flow
+
+```
+commit ──▶ CI (lint, tests, scans, build, migrations, docker)
+              │
+              ▼
+        pull request ──▶ PR Validation (summary comment, risk label)
+              │
+        approved merge to main
+              ▼
+        Release (staging) ──▶ versioned image to GHCR ──▶ deploy staging ──▶ smoke test
+              │
+        published release tag
+              ▼
+        Production Release ──▶ preflight (image + checks) ──▶ [human approval] ──▶ deploy ──▶ health
+              │
+        failure
+              ▼
+        Rollback ──▶ investigate ──▶ redeploy previous ──▶ verify ──▶ open incident issue
+```
+
+## 7. Rollback
+
+Automatic on a failed `Production Release` or `Release (staging)` run, or manual:
+
+```
+Actions → Rollback → Run workflow → environment: production
+```
+
+It resolves the previous tag, verifies the image exists in GHCR, redeploys,
+checks health, and opens an incident issue. It never rewrites history.
+
+## 8. Verification checklist
+
+- [ ] `GET /api/v1/health` returns `{"status":"ok","database":{"ok":true}}`
+- [ ] `GET /api/v1/health/live` returns 200 (liveness, no DB dependency)
+- [ ] `GET /api/v1/health/ready` returns 200 (readiness, DB dependency)
+- [ ] `/docs` is **404** in production
+- [ ] A response carries `X-Request-ID` and `X-Open-Trade-Simulated: true`
+- [ ] Register → login → `GET /api/v1/auth/me` returns the user
+- [ ] A `trader` calling `GET /api/v1/audit` gets **403**
+- [ ] 11 rapid login attempts return **429** with `Retry-After`
+- [ ] Frontend loads and reaches the API (no CORS error in the console)

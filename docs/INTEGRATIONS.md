@@ -1,80 +1,99 @@
-# Integrations — Open Trade
+# Integration Map
 
-**Status:** ⛔ **NOT INTEGRATED.** No connector was created and no scheduled job was
-registered. This document records what was checked, what is blocked, and the rule that
-govers any future integration.
+What each integration is for, how it authenticates, and its **verified** state.
 
----
-
-## 1. Governing rule
-
-> Integrate **only where the endpoint and the permission scope are verified**.
-> Never create a connector or a scheduled job that duplicates one that already exists.
-
-Both halves were honoured: nothing was created, so **no duplicate connector and no
-duplicate scheduled job exists**.
-
-## 2. Open Connect
-
-| Check | Result |
-|---|---|
-| Authorization | ❌ **expired or revoked** |
-| Error returned | *"The authorization for MCP server 'open-connect' has expired or was revoked. Ask the user to reconnect it under Settings > Connectors."* |
-| Action taken | **None** — the tool was not retried, per the error's own instruction |
-| Connectors created | **0** |
-| Scheduled jobs created | **0** |
-
-**Blocker:** the Open Connect connector must be reconnected by the user under
-**Settings → Connectors** before any endpoint or permission can be verified. Until then,
-no Open Connect integration can be claimed.
-
-## 3. Composio
-
-| Check | Result |
-|---|---|
-| Composio-backed toolkits connected | ✅ GitHub, Gmail, Notion, Linear, Sentry, Supabase, Google Sheets, Google Super |
-| Used in this task | ✅ **GitHub only** — repository inspection and file commits |
-| Open Trade–specific connector created | ❌ none |
-| Duplicate connector created | ❌ none |
-
-The Composio GitHub toolkit was used for the work in
-[`DEPLOYMENT_VERIFICATION.md`](DEPLOYMENT_VERIFICATION.md) §3. No other toolkit was
-touched, because no other toolkit's endpoint or scope was needed or verified for this
-task.
-
-## 4. Scheduled jobs
-
-| Check | Result |
-|---|---|
-| Triggers registered | **0** |
-| Duplicates | **0** |
-| Reason | The scheduler is an **in-process** component of the application (`APScheduler`, `OPEN_TRADE_SCHEDULER_ENABLED`), not a platform-level scheduled trigger. Registering a platform trigger would duplicate it. |
-
-**Deliberate decision:** the application's own scheduler owns recurring work. A
-platform-level scheduled trigger would be a **duplicate scheduled job** and was
-therefore not created. If a platform trigger is ever wanted (e.g. an external health
-probe), it must be checked against the in-process scheduler first.
-
-## 5. What would be needed to integrate
-
-| Integration | Prerequisite | Verification required before use |
-|---|---|---|
-| Open Connect | User reconnects under Settings → Connectors | Confirm the endpoint responds and the granted scope covers the intended call |
-| Composio (any new toolkit) | Toolkit connected to the account | `discover_user_mcp_servers` → confirm exact tool names and scopes |
-| Railway | API token or MCP server added | Confirm project/service list is readable before creating anything |
-| Sentry | `SENTRY_DSN` set on the API and worker | Confirm events actually arrive |
-
-## 6. Anti-duplication checklist (apply before any future integration)
-
-1. List existing connectors (`list_connections` / `get_credential_profiles`).
-2. List existing scheduled triggers (`get_scheduled_triggers`).
-3. Confirm the application's in-process scheduler does not already own the job.
-4. Confirm the endpoint responds and the scope covers the call.
-5. Only then create — and record the connector id and job id.
+> "Verified" below means a real API call was made and returned success. Anything
+> not verified is marked as such — it is not assumed to work.
 
 ---
 
-**DISCLAIMER:** As an AI Agent, I cannot provide legally protected, personalized
-investment advice. This analysis is for informational purposes only and does not
-constitute investment advice or recommendations. Consult a licensed financial advisor
-before making investment decisions.
+## Summary
+
+| Integration | Purpose | Auth method | Verified |
+| --- | --- | --- | --- |
+| GitHub | source, CI/CD control plane | OAuth app connection | ✅ repo read + admin confirmed |
+| Supabase | Postgres + Auth | OAuth app connection | ✅ org + project list confirmed |
+| Sentry | error tracking | OAuth app connection | ✅ org reachable |
+| Linear | issue tracking | OAuth app connection | ✅ team reachable |
+| Railway | API + worker hosting | project token (secret) | ❌ no connector available |
+| Cloudflare Pages | frontend hosting | API token (secret) | ❌ no connector available |
+| Databricks | optional analytics | — | ⬜ not configured (optional) |
+
+---
+
+## GitHub
+
+- **Repository:** `https://github.com/hillstreet-ph/open-trade` (private)
+- **Access:** admin confirmed on the authenticated account
+- **Security posture already enabled on the repo:** secret scanning, push
+  protection, secret scanning validity checks, Dependabot security updates,
+  code security.
+- **Used by:** every workflow in `.github/workflows/`.
+- **Credentials:** the platform's OAuth connection. No personal access token is
+  stored in this repository.
+
+## Supabase
+
+- **Organization:** `Kobeplay` (`qbromdeoidotfakgtsvj`)
+- **Existing projects:** `open-platform`, `open-operations` — both healthy.
+- **Open Trade project:** **not yet created.** These shared projects are *not*
+  Open Trade databases and their schemas must not be modified.
+- **Isolation requirement:** Open Trade gets its own project. Sharing a database
+  with `open-platform` would couple two systems' migration histories and blast
+  radius.
+- **Used by:** `OPEN_TRADE_DATABASE_URL`, the maintenance workflow's backup and
+  health checks.
+
+## Sentry
+
+- **Organization:** `hillstreet`
+- **Wiring:** `apps/api/app/observability.py`. Optional — with no
+  `OPEN_TRADE_SENTRY_DSN` the module is inert and the API boots normally.
+- **Privacy:** `send_default_pii=False` and `max_request_body_size="never"`.
+  Request bodies and headers are never sent, because this API handles
+  credentials.
+- **Release tagging:** `OPEN_TRADE_SENTRY_RELEASE` is set from the image version
+  at build time.
+
+## Linear
+
+- **Used by:** `.github/workflows/incident.yml`, which creates an issue via the
+  Linear GraphQL API when a runtime exception is reported.
+- **Requires:** `LINEAR_API_KEY` secret and `LINEAR_TEAM_ID` variable. If either
+  is missing the workflow warns and skips — it does not fail the run.
+
+## Railway — blocked
+
+No Railway connector exists in the available integration catalog, and no
+Railway token is present in the environment. The repository is fully prepared
+(`railway.json`, `railway.worker.json`, Dockerfile, health checks, restart
+policies), but **the project cannot be created from here**.
+
+To unblock: provide a project-scoped Railway token as the `RAILWAY_TOKEN`
+secret, or connect Railway under Settings → Connectors.
+
+## Cloudflare Pages — blocked
+
+Same situation: no Cloudflare connector and no API token. `apps/web/wrangler.toml`
+is ready, but the Pages project cannot be created from here.
+
+To unblock: provide `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+
+## Databricks — optional, not configured
+
+Listed in the target architecture as an optional analytics sink. Nothing in the
+codebase depends on it. No action taken.
+
+---
+
+## Credential policy
+
+- No credential is committed to the repository. `.env` is git-ignored; only
+  `.env.example` with placeholders is tracked.
+- Runtime secrets live in platform secret stores and are injected as environment
+  variables.
+- **The previously shared Telegram bot token must be rotated before use and must
+  not be added to any credential manager in its current form.** It is not
+  present anywhere in this repository (verified by scan).
+- Prefer OAuth connections or narrowly scoped service credentials. Do not use
+  unrestricted personal tokens.

@@ -348,10 +348,15 @@ def test_orchestrator_times_out_cleanly(db_engine):
 
         runs = list(db.scalars(select(AgentRun)))
         assert runs, "a run row should exist"
-        assert runs[0].status == "running", (
-            "DEF-03: a timed-out run is left in status='running' with no "
-            "finished_at and no error - there is no timeout/reaper path."
+        # DEF-03 FIXED: the run is finalised, never left in "running".
+        # An outer wait_for cancels the cycle, so the terminal state is
+        # "cancelled"; the orchestrator's own deadline yields "timeout". Both
+        # are terminal, and both carry finished_at + error.
+        assert runs[0].status in {"timeout", "cancelled"}, (
+            f"a timed-out run must be finalised, got status={runs[0].status!r}"
         )
+        assert runs[0].finished_at is not None
+        assert runs[0].error
     finally:
         db.close()
 
