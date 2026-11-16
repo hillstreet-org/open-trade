@@ -13,10 +13,10 @@ psycopg[binary]==3.2.3
 # Config / validation
 pydantic==2.10.4
 pydantic-settings==2.7.0
-python-dotenv==1.0.1
+python-dotenv==1.2.2
 
 # Auth
-PyJWT==2.10.1
+PyJWT==2.15.0
 passlib[bcrypt]==1.7.4
 bcrypt==4.2.1
 
