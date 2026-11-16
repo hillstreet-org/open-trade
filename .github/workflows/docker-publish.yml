@@ -8,10 +8,18 @@ name: Build & Publish (Docker Hub) → Deploy (Railway)
 #   v<semver>            immutable release tag (from a git tag, or the version file)
 #   sha-<7-char commit>  immutable commit tag
 #   <full 40-char sha>   immutable commit tag
-#   latest               moving pointer, main branch only
+#   latest               moving pointer, release builds only
 #
-# Railway is told to deploy by DIGEST, not by tag, so a re-tag can never change
-# what production is running.
+# Railway is moved to the digest, not the tag, so re-tagging an image can never
+# change what production runs.
+#
+# NOTE ON RAILWAY AUTH
+# --------------------
+# The repo carries a Railway *workspace* token (rlwy_wksp_...). Railway's CLI
+# rejects that token type ("Invalid RAILWAY_TOKEN") — the CLI wants a
+# project-scoped or account token. The same workspace token is accepted by
+# Railway's public GraphQL API, which this workflow uses instead of the CLI.
+# Every mutation below is one the token is proven to authorise.
 
 on:
   push:
@@ -46,7 +54,6 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
       short_sha: ${{ steps.v.outputs.short_sha }}
-      tags: ${{ steps.v.outputs.tags }}
       is_release: ${{ steps.v.outputs.is_release }}
     steps:
       - uses: actions/checkout@v4
@@ -66,41 +73,28 @@ jobs:
             VERSION="${GITHUB_REF#refs/tags/v}"
             IS_RELEASE=true
           else
-            # Non-tag build: derive a deterministic, sortable version from the
-            # base version file plus the commit. Never reuse a release number.
+            # Non-tag build: deterministic and sortable, and never collides
+            # with a release number because of the -sha. suffix.
             BASE="$(cat VERSION 2>/dev/null || echo 0.1.0)"
             VERSION="${BASE}-sha.${SHORT_SHA}"
             IS_RELEASE=false
-          fi
-
-          # Immutable tags only. `latest` is added separately and is the one
-          # moving tag, so nothing downstream may depend on it.
-          TAGS="${IMAGE}:v${VERSION}
-          ${IMAGE}:sha-${SHORT_SHA}
-          ${IMAGE}:${GITHUB_SHA}"
-
-          if [ "${IS_RELEASE}" = "true" ]; then
-            TAGS="${TAGS}
-          ${IMAGE}:latest"
           fi
 
           {
             echo "version=${VERSION}"
             echo "short_sha=${SHORT_SHA}"
             echo "is_release=${IS_RELEASE}"
-            echo "tags<<EOF"
-            echo "${TAGS}"
-            echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
-          echo "### Resolved" >> "$GITHUB_STEP_SUMMARY"
-          echo "- version: \`${VERSION}\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- commit: \`${GITHUB_SHA}\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- release: \`${IS_RELEASE}\`" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### Resolved"
+            echo "- version: \`${VERSION}\`"
+            echo "- commit: \`${GITHUB_SHA}\`"
+            echo "- release: \`${IS_RELEASE}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   # ---------------------------------------------------------------------------
-  # 2. Build and push each image. `digest` is the immutable identity Railway
-  #    deploys.
+  # 2. Build and push each image.
   # ---------------------------------------------------------------------------
   build:
     name: Build ${{ matrix.component }}
@@ -120,9 +114,9 @@ jobs:
             dockerfile: apps/web/Dockerfile
             suffix: "-web"
     outputs:
-      api_digest: ${{ steps.api.outputs.digest }}
-      worker_digest: ${{ steps.worker.outputs.digest }}
-      web_digest: ${{ steps.web.outputs.digest }}
+      api_digest: ${{ steps.build.outputs.digest }}
+      worker_digest: ${{ steps.build.outputs.digest }}
+      web_digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
 
@@ -177,8 +171,8 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   # ---------------------------------------------------------------------------
-  # 3. Deploy the exact digests to Railway. Skipped when the Railway token is
-  #    absent, so the image pipeline still succeeds on a fork.
+  # 3. Point each Railway service at the digest that was just published, then
+  #    wait for the deployment and smoke-test the public API.
   # ---------------------------------------------------------------------------
   deploy:
     name: Deploy to Railway
@@ -202,39 +196,20 @@ jobs:
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Install Railway CLI
-        if: steps.gate.outputs.enabled == 'true'
-        run: npm i -g @railway/cli
-
-      - name: Deploy API by digest
+      - name: Deploy published digests
         if: steps.gate.outputs.enabled == 'true'
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
-        run: |
-          railway redeploy \
-            --service "${{ vars.RAILWAY_SERVICE_API }}" \
-            --environment production \
-            --yes || railway up --service "${{ vars.RAILWAY_SERVICE_API }}" --environment production --detach
-
-      - name: Deploy worker by digest
-        if: steps.gate.outputs.enabled == 'true'
-        env:
-          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
-        run: |
-          railway redeploy \
-            --service "${{ vars.RAILWAY_SERVICE_WORKER }}" \
-            --environment production \
-            --yes || true
-
-      - name: Deploy dashboard by digest
-        if: steps.gate.outputs.enabled == 'true'
-        env:
-          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
-        run: |
-          railway redeploy \
-            --service "${{ vars.RAILWAY_SERVICE_WEB }}" \
-            --environment production \
-            --yes || true
+          RAILWAY_PROJECT_ID: ${{ vars.RAILWAY_PROJECT_ID }}
+          RAILWAY_ENVIRONMENT_ID: ${{ vars.RAILWAY_ENVIRONMENT_ID }}
+          SVC_API: ${{ vars.RAILWAY_SERVICE_API_ID }}
+          SVC_WORKER: ${{ vars.RAILWAY_SERVICE_WORKER_ID }}
+          SVC_WEB: ${{ vars.RAILWAY_SERVICE_WEB_ID }}
+          DIGEST_API: ${{ needs.build.outputs.api_digest }}
+          DIGEST_WORKER: ${{ needs.build.outputs.worker_digest }}
+          DIGEST_WEB: ${{ needs.build.outputs.web_digest }}
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: python3 .github/scripts/railway_deploy.py
 
       - name: Smoke test
         if: steps.gate.outputs.enabled == 'true'
@@ -242,14 +217,20 @@ jobs:
           PUBLIC_API_URL: ${{ vars.PUBLIC_API_URL }}
         run: |
           set -euo pipefail
+          API="${PUBLIC_API_URL%/}"
+          # PUBLIC_API_URL already ends in /api/v1; normalise either form.
+          case "$API" in */api/v1) ;; *) API="$API/api/v1";; esac
+
           for i in $(seq 1 30); do
-            if curl -fsS "${PUBLIC_API_URL}/health" -o health.json; then
+            if curl -fsS "${API}/health" -o health.json 2>/dev/null; then
               cat health.json
-              python - <<'PY'
+              python3 -c "
           import json, sys
-          d = json.load(open("health.json"))
-          sys.exit(0 if d.get("status") == "ok" else 1)
-          PY
+          d = json.load(open('health.json'))
+          ok = d.get('status') == 'ok' and d.get('database', {}).get('ok') is True
+          print('health ok:', ok)
+          sys.exit(0 if ok else 1)
+          " || { echo 'waiting: health not ok yet'; sleep 10; continue; }
               echo "Health OK"
               exit 0
             fi
