@@ -98,6 +98,24 @@ class Settings(BaseSettings):
     sqlite_dir: Path | None = None
     log_level: str = "INFO"
 
+    # -- object storage (Cloudflare R2, S3-compatible) ---------------------
+    # Used for exports, backtest artefacts and journal attachments. Left unset
+    # the app runs without object storage rather than failing to boot.
+    r2_endpoint: str | None = None
+    r2_bucket: str | None = None
+    r2_access_key_id: str | None = None
+    r2_secret_access_key: str | None = None
+    r2_region: str = "auto"
+
+    @property
+    def object_storage_configured(self) -> bool:
+        return bool(
+            self.r2_endpoint
+            and self.r2_bucket
+            and self.r2_access_key_id
+            and self.r2_secret_access_key
+        )
+
     # -- http / edge -------------------------------------------------------
     # Comma-separated list. Empty means "development defaults only".
     cors_origins: list[str] = Field(

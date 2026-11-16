@@ -19,6 +19,7 @@ dependencies = [
   "bcrypt>=4.1",
   "httpx>=0.27",
   "sentry-sdk[fastapi]>=2.0",
+  "boto3>=1.34",
   "open-trade-market-data",
   "open-trade-simulation",
 ]
