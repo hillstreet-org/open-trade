@@ -37,7 +37,16 @@ RUN useradd --create-home --uid 10001 appuser \
     && mkdir -p /app/var/state /data/state \
     && chown -R appuser:appuser /app /data
 
-USER appuser
+# The entrypoint runs as root only long enough to fix ownership of a mounted
+# volume, then drops to uid 10001 via setpriv. `util-linux` provides setpriv.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends util-linux \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --chmod=0755 apps/api/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+
+# Deliberately NOT `USER appuser`: the entrypoint needs root to chown a
+# root-owned volume mount, and drops privileges itself before exec'ing.
 
 # The app package lives in apps/api, so put it on the import path rather than
 # changing directory (changing directory is what broke the migration/app
@@ -53,3 +62,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
 # Migrations run from /app where alembic.ini lives; uvicorn then imports the
 # app from PYTHONPATH. Both resolve the same database URL.
 CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
