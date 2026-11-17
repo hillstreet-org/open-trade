@@ -312,9 +312,15 @@ async def run_cycle_for_user(
         held = pos.quantity > 0
 
         # All-in sizing: a buy takes the whole available balance, a sell closes
-        # the whole position. The risk gate still caps it at max position %.
+        # the whole position. "All-in" is bounded by the user's own max-position
+        # limit -- sizing to 100% when the limit is 40% would make every order
+        # fail the risk gate, so the loop would never trade at all. The limit is
+        # the authority; all-in means "as much as the limit permits".
         if action == "buy" and not held:
-            target_weight = Decimal("1") if all_in else Decimal("0.5")
+            if all_in:
+                target_weight = min(Decimal("1"), params.max_position_pct / Decimal("100"))
+            else:
+                target_weight = Decimal("0.5")
         elif action == "sell" and held:
             target_weight = Decimal("0")
         else:
@@ -337,7 +343,17 @@ async def run_cycle_for_user(
 
         proposal = Proposal(
             symbol=symbol,
+            action=action,
             target_weight=target_weight,
+            # The signal is deterministic, so confidence is the strength of the
+            # deviation relative to the band, capped at 1. It is recorded for
+            # auditability only; it never changes sizing.
+            confidence=min(
+                Decimal("1"),
+                (abs(deviation) / band).quantize(Decimal("0.0001"))
+                if band > 0
+                else Decimal("0"),
+            ),
             strategy_id="buy_low_sell_high",
             rationale=(
                 f"close is {deviation:.2f}% vs the {len(closes)}-candle mean "

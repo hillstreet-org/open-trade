@@ -40,7 +40,15 @@ export interface FeedStatus {
 export interface MarketOverview {
   tickers: Ticker[];
   status: FeedStatus;
-  fx: { php_per_usdt: string; observed_at: string; source: string; is_live: boolean; note: string };
+  fx: {
+    php_per_usdt: string;
+    observed_at: string;
+    source: string;
+    is_live: boolean;
+    note: string;
+    age_seconds?: number;
+    stale?: boolean;
+  };
   server_time: string;
   simulated: boolean;
 }

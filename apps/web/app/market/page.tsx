@@ -50,6 +50,7 @@ export default function MarketPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [range, setRange] = useState<RangeKey>("1w");
+  const [fxBusy, setFxBusy] = useState(false);
   const [series, setSeries] = useState<Record<string, Candle[]>>({});
   const active = RANGES.find((r) => r.key === range) ?? RANGES[1];
   const interval = active.interval;
@@ -82,6 +83,20 @@ export default function MarketPage() {
     const id = window.setInterval(() => void load(), 30_000);
     return () => window.clearInterval(id);
   }, [load]);
+
+  // Ask the API to re-quote immediately, then fold the fresh rate into the
+  // overview so the card and its "Observed" line update at once.
+  const refreshFx = useCallback(async () => {
+    setFxBusy(true);
+    try {
+      const fx = await api.marketFx(true);
+      setData((prev) => (prev ? { ...prev, fx: { ...prev.fx, ...fx } } : prev));
+    } catch {
+      /* a failed manual refresh leaves the last known rate on screen */
+    } finally {
+      setFxBusy(false);
+    }
+  }, []);
 
   const status = data?.status;
   const offline = data?.tickers.some((t) => t.source === "offline-reference");
@@ -210,9 +225,19 @@ export default function MarketPage() {
             >
               {data && (
                 <div className="space-y-2">
-                  <p className="num text-2xl font-semibold text-slate-100">
-                    ₱{money(data.fx.php_per_usdt, 2)}
-                  </p>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <p className="num text-2xl font-semibold text-slate-100">
+                      ₱{money(data.fx.php_per_usdt, 2)}
+                    </p>
+                    <button
+                      onClick={() => void refreshFx()}
+                      disabled={fxBusy}
+                      title="Re-quote now"
+                      className="rounded-md border border-ink-700 p-1 text-slate-500 transition hover:text-slate-200 disabled:opacity-40"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${fxBusy ? "animate-spin" : ""}`} />
+                    </button>
+                  </div>
                   <p className="text-2xs text-slate-500">per 1 USDT</p>
                   <div className="space-y-1 border-t border-ink-700/60 pt-2 text-2xs">
                     <p className="flex justify-between">
@@ -229,8 +254,18 @@ export default function MarketPage() {
                         {data.fx.is_live ? "yes" : "indicative"}
                       </span>
                     </p>
+                    <p className="flex justify-between">
+                      <span className="text-slate-600">Auto-refresh</span>
+                      <span className="text-slate-400">
+                        {data.fx.stale ? "stale" : "fresh"}
+                      </span>
+                    </p>
                   </div>
                   <p className="text-2xs leading-relaxed text-slate-600">{data.fx.note}</p>
+                  <p className="text-2xs leading-relaxed text-slate-600">
+                    Quoted from a public, keyless endpoint and refreshed automatically, so the
+                    rate and its timestamp move on their own. The page polls every 30s.
+                  </p>
                 </div>
               )}
             </Panel>

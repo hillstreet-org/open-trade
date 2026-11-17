@@ -500,6 +500,7 @@ class HealthOut(BaseModel):
     environment: str
     database: dict[str, Any]
     market_data: dict[str, Any]
+    fx: dict[str, Any] = {}
     scheduler: dict[str, Any]
     agent_queue: dict[str, Any]
     uptime_seconds: float

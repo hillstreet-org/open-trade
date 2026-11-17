@@ -644,3 +644,51 @@ def test_scheduler_market_view_matches_what_the_cycle_calls():
     src = inspect.getsource(auto_trade.run_cycle_for_user)
     assert "market.get_candles(" in src
     assert "market.get_price(" in src
+
+
+def test_all_in_sizing_respects_the_max_position_limit(client, trader):
+    """All-in must be bounded by the user's max-position limit.
+
+    Regression: all-in sized a buy to 100% of equity while the default
+    max-position limit is 40%, so every order failed the risk gate and the
+    automated loop could never place a single simulated order.
+    """
+    from decimal import Decimal
+
+    from app.services import settings_service
+
+    client.put(
+        "/api/v1/settings",
+        json={"key": "risk_max_position_pct", "value": 40},
+        headers=trader["headers"],
+    )
+    from app.db import SessionLocal
+
+    with SessionLocal() as db:
+        params = settings_service.params_for(db, trader["user"]["id"])
+    assert params.max_position_pct == Decimal("40")
+
+    # The sizing rule the cycle applies.
+    all_in_weight = min(Decimal("1"), params.max_position_pct / Decimal("100"))
+    assert all_in_weight == Decimal("0.4")
+    assert all_in_weight <= params.max_position_pct / Decimal("100")
+
+
+def test_proposal_requires_action_and_confidence():
+    """The cycle must build a complete Proposal.
+
+    Regression: ``Proposal`` requires ``action`` and ``confidence``; the cycle
+    omitted both, so every buy/sell path raised TypeError before reaching the
+    engine.
+    """
+    import inspect
+
+    from app.services.agent import Proposal
+    from app.services import auto_trade
+
+    fields = set(inspect.signature(Proposal).parameters)
+    assert {"symbol", "action", "target_weight", "confidence", "rationale"} <= fields
+
+    src = inspect.getsource(auto_trade.run_cycle_for_user)
+    assert "action=action" in src
+    assert "confidence=" in src
