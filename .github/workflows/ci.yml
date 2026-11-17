@@ -59,6 +59,27 @@ jobs:
           if-no-files-found: ignore
 
   # ---------------------------------------------------------------------------
+  # Workflow YAML: syntax and expression checks
+  # ---------------------------------------------------------------------------
+  # release.yml and rollback.yml reached main with a job that could never
+  # succeed, and nothing caught it because no job validated the workflow files
+  # themselves. actionlint parses every workflow, resolves `needs` graphs and
+  # checks ${{ }} expressions against the real context.
+  workflows:
+    name: Workflow lint (actionlint)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download actionlint
+        run: |
+          bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+          ./actionlint -version
+
+      - name: Lint workflows
+        run: ./actionlint -color -shellcheck= .github/workflows/*.yml
+
+  # ---------------------------------------------------------------------------
   # Python: static analysis + dependency audit
   # ---------------------------------------------------------------------------
   python-security:
@@ -284,19 +305,21 @@ jobs:
   ci-ok:
     name: CI OK
     if: always()
-    needs: [python, python-security, web, secrets, migrations, docker, container-smoke]
+    needs: [python, python-security, workflows, web, secrets, migrations, docker, container-smoke]
     runs-on: ubuntu-latest
     steps:
       - name: Verify all CI jobs succeeded
         run: |
           echo "python=${{ needs.python.result }}"
           echo "python-security=${{ needs.python-security.result }}"
+          echo "workflows=${{ needs.workflows.result }}"
           echo "web=${{ needs.web.result }}"
           echo "secrets=${{ needs.secrets.result }}"
           echo "migrations=${{ needs.migrations.result }}"
           echo "docker=${{ needs.docker.result }}"
           echo "container-smoke=${{ needs.container-smoke.result }}"
           if [ "${{ needs.python.result }}" != "success" ] \
+            || [ "${{ needs.workflows.result }}" != "success" ] \
             || [ "${{ needs.web.result }}" != "success" ] \
             || [ "${{ needs.secrets.result }}" != "success" ] \
             || [ "${{ needs.migrations.result }}" != "success" ] \
