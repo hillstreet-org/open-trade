@@ -284,7 +284,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           {!collapsed && (
             <div className="mb-2 rounded-lg bg-warn/5 px-2.5 py-2">
               <p className="text-2xs font-semibold uppercase tracking-wide text-warn">
-                Simulated
+                Paper trading
               </p>
               <p className="mt-0.5 text-2xs leading-relaxed text-slate-500">
                 Virtual capital only. No real funds, no live orders.
