@@ -25,7 +25,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Protocol
@@ -321,10 +321,18 @@ class AgentOrchestrator:
         *,
         reasoner: DeterministicReasoner | None = None,
         risk_engine: RiskEngine | None = None,
+        runtime: Any | None = None,
     ) -> None:
         self.db = db
         self.reasoner = reasoner or DeterministicReasoner()
         self.risk = risk_engine or RiskEngine()
+        #: Optional ``open_trade_agents.AgentRuntime``. When present, the cycle's
+        #: narrative is produced by the professional agent layer (providers,
+        #: knowledge, memory, skills, tools) instead of the static template.
+        #: The *decisions* are still made by the deterministic reasoner and the
+        #: guards - the runtime only writes prose about them. That is the
+        #: engine-wins contract, and it is why this is safe to add.
+        self.runtime = runtime
 
     def get_config(self, user_id: str) -> AgentConfig:
         cfg = self.db.scalar(select(AgentConfig).where(AgentConfig.user_id == user_id))
@@ -538,6 +546,22 @@ class AgentOrchestrator:
         cfg.last_run_at = run.finished_at
         self.db.flush()
 
+        # The professional agent layer, when wired, replaces the static summary
+        # with a grounded narrative. It runs *after* the decisions are final, so
+        # it can describe them but cannot change them. A failure here degrades
+        # to the deterministic summary rather than failing the run.
+        if self.runtime is not None:
+            narrative = self._narrate(
+                run=run,
+                user_id=user_id,
+                account=account,
+                proposals=proposals,
+                decisions=decisions,
+            )
+            if narrative:
+                run.reasoning = narrative
+                self.db.flush()
+
         executed = sum(1 for d in decisions if d.executed)
         if executed:
             self.db.add(
@@ -553,6 +577,59 @@ class AgentOrchestrator:
             self.db.flush()
 
         return run
+
+    def _narrate(
+        self,
+        *,
+        run: AgentRun,
+        user_id: str,
+        account: TradingAccount,
+        proposals: list[Proposal],
+        decisions: list[Decision],
+    ) -> str | None:
+        """Produce a grounded narrative for a finished cycle.
+
+        The context pack is built from the *decisions already made*, so every
+        number the model can cite is one the engine produced. The runtime's
+        contract layer then reconciles the model's output against that pack, so
+        a model that invents a number has it discarded rather than published.
+
+        Returns ``None`` on any failure, which leaves the deterministic summary
+        in place. A narrative is a nice-to-have; a run record is not.
+        """
+        try:
+            from open_trade_agents import ContextPack, ReportingAgent
+
+            pack = ContextPack(agent="reporting")
+            pack.add("run_id", run.id)
+            pack.add("account_id", account.id)
+            pack.add("proposals", len(proposals))
+            pack.add("decisions", len(decisions))
+            pack.add("executed", sum(1 for d in decisions if d.executed))
+            pack.add("rejected", sum(1 for d in decisions if not d.accepted))
+            pack.add("buys", sum(1 for p in proposals if p.action == "buy"))
+            pack.add("sells", sum(1 for p in proposals if p.action == "sell"))
+            pack.add("holds", sum(1 for p in proposals if p.action == "hold"))
+            pack.add("equity", str(D(account.cash)), unit="USD")
+            pack.add("simulated", True)
+
+            outcome = self.runtime.run(
+                ReportingAgent(),
+                pack,
+                run_id=run.id,
+                user_id=user_id,
+                task="summarise this paper-trading cycle for the operator",
+                outcome=run.status,
+            )
+            text = (outcome.result.summary or "").strip()
+            if not text:
+                return None
+            # The runtime already reconciled numbers; record what it cost.
+            run.tokens_used = int(getattr(outcome, "tokens_used", 0) or 0)
+            return text
+        except Exception:  # noqa: BLE001 - narrative must never fail a run
+            logger.warning("agent-layer narrative failed for run %s", run.id, exc_info=True)
+            return None
 
     @staticmethod
     def _summarise(proposals: list[Proposal], decisions: list[Decision]) -> str:

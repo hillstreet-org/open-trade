@@ -16,7 +16,7 @@ from ..db import get_db
 from ..models import AgentEvent, AuditLog
 from ..schemas import AuditOut, HealthOut
 from ..security import require_permission
-from ..services import market_service
+from ..services import fx_converter, market_service
 
 router = APIRouter(tags=["health"])
 
@@ -39,6 +39,13 @@ def health(db: Session = Depends(get_db)) -> HealthOut:
     except Exception as exc:  # noqa: BLE001
         feed = {"level": "offline", "message": str(exc)[:200]}
 
+    # FX freshness is reported from the cached rate only: health must never
+    # block on a vendor call. ``stale`` tells the operator the number is old.
+    try:
+        fx_state = fx_converter().status()
+    except Exception as exc:  # noqa: BLE001
+        fx_state = {"error": str(exc)[:200], "stale": True}
+
     counts: dict[str, int] = {}
     try:
         for status in ("queued", "processing", "done", "dead"):
@@ -58,6 +65,7 @@ def health(db: Session = Depends(get_db)) -> HealthOut:
         environment=settings.environment,
         database={"ok": db_ok, **db_detail},
         market_data=feed,
+        fx=fx_state,
         scheduler={"enabled": settings.scheduler_enabled, "tick_seconds": settings.scheduler_tick_seconds},
         agent_queue=counts,
         uptime_seconds=round(time.monotonic() - _STARTED_AT, 2),

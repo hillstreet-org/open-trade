@@ -12,7 +12,7 @@ from decimal import Decimal
 from enum import Enum
 from typing import Any
 
-from .money import D, ZERO, q2, q8
+from .money import D, ZERO, q2
 
 
 def utcnow() -> datetime:

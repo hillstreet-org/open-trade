@@ -26,6 +26,10 @@ os.environ["OPEN_TRADE_SCHEDULER_ENABLED"] = "false"
 os.environ["OPEN_TRADE_MARKET_ENABLE_WS"] = "false"
 os.environ["OPEN_TRADE_JWT_SECRET"] = "test-secret-not-a-production-value-0123456789"
 os.environ["OPEN_TRADE_LOG_LEVEL"] = "WARNING"
+# Pin the FX provider: the deployed default is a live public quote, but a test
+# suite must never depend on a vendor being reachable (or on its latency).
+os.environ["OPEN_TRADE_FX_PROVIDER"] = "static"
+os.environ["OPEN_TRADE_FX_REFRESH_INTERVAL_SECONDS"] = "0"
 
 
 class FakeMarket:

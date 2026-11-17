@@ -16,6 +16,33 @@ from .rate_limit import TokenBucketRateLimiter
 from .binance_rest import BinanceRESTClient, BinanceAPIError, RateLimitExceeded
 from .binance_ws import BinanceWebSocket
 from .service import MarketDataService, MarketDataUnavailable
+from .public_api import (
+    PUBLIC_REST_BASE,
+    PUBLIC_WS_BASE,
+    SOURCE_REST,
+    SOURCE_WS,
+    ConnectorHealth,
+    Freshness,
+    FreshnessMonitor,
+    FreshnessReport,
+    PublicAPIError,
+    PublicMarketClient,
+    PublicMarketConfig,
+    PublicMarketStream,
+    RateLimited,
+    RequestScheduler,
+    SchemaError,
+    dedupe_candles,
+    evaluate_freshness,
+    find_candle_gaps,
+    next_candle_open_time,
+    validate_exchange_info,
+    validate_kline_row,
+    validate_klines,
+    validate_ticker_24h,
+    validate_ticker_price,
+    window_start,
+)
 
 __all__ = [
     "MarketConfig",
@@ -39,6 +66,32 @@ __all__ = [
     "BinanceWebSocket",
     "MarketDataService",
     "MarketDataUnavailable",
+    # read-only public connector
+    "PUBLIC_REST_BASE",
+    "PUBLIC_WS_BASE",
+    "SOURCE_REST",
+    "SOURCE_WS",
+    "ConnectorHealth",
+    "Freshness",
+    "FreshnessMonitor",
+    "FreshnessReport",
+    "PublicAPIError",
+    "PublicMarketClient",
+    "PublicMarketConfig",
+    "PublicMarketStream",
+    "RateLimited",
+    "RequestScheduler",
+    "SchemaError",
+    "dedupe_candles",
+    "evaluate_freshness",
+    "find_candle_gaps",
+    "next_candle_open_time",
+    "validate_exchange_info",
+    "validate_kline_row",
+    "validate_klines",
+    "validate_ticker_24h",
+    "validate_ticker_price",
+    "window_start",
 ]
 
 __version__ = "0.1.0"

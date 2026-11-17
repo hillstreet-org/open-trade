@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from open_trade_market_data import MarketDataUnavailable
@@ -24,7 +23,6 @@ from ..models import BacktestRun, Strategy, TradingAccount
 from ..schemas import BacktestOut, BacktestRequest, StrategyCreate, StrategyOut
 from ..security import require_permission
 from ..services import market_service
-from ..services.trading import load_engine
 
 router = APIRouter(prefix="/strategies", tags=["strategies"])
 
@@ -69,7 +67,7 @@ def create_strategy(
     return StrategyOut.model_validate(row)
 
 
-@router.delete("/{strategy_id}", status_code=204)
+@router.delete("/{strategy_id}", status_code=204, response_model=None)
 def delete_strategy(
     strategy_id: str,
     user=Depends(require_permission("strategy:write")),

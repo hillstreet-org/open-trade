@@ -20,7 +20,7 @@ import logging
 from decimal import Decimal
 from typing import Any, Protocol
 
-from .contract import AgentResult, ContextPack, reconcile_numbers
+from .contract import AgentResult, ContextPack, reconcile_numbers, strip_placeholders
 
 logger = logging.getLogger(__name__)
 
@@ -106,12 +106,12 @@ class Agent:
             summary2, claimed2 = self._call_narrator(pack, repair=repair)
             accepted2, disagreements2 = reconcile_numbers(claimed2, pack)
             if not disagreements2:
-                summary, accepted, disagreements = summary2, accepted2, []
+                summary, disagreements = summary2, []
             else:
                 # Still wrong: discard the model's numbers entirely and use the
                 # deterministic template. The engine's values are what get shown.
                 summary = self.narrate(pack)
-                accepted, disagreements = {}, disagreements2
+                disagreements = disagreements2
                 return AgentResult(
                     agent=self.name,
                     summary=summary,
@@ -124,6 +124,11 @@ class Agent:
 
         if not summary:
             summary = self.narrate(pack)
+
+        # Final safety net: whatever path produced this text (model, repair,
+        # deterministic template), a missing fact must never surface as the
+        # literal word "None".
+        summary = strip_placeholders(summary)
 
         return AgentResult(
             agent=self.name,

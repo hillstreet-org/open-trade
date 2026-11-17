@@ -20,7 +20,7 @@ SYMBOL_DISPLAY: dict[str, str] = {
 }
 
 SUPPORTED_INTERVALS: tuple[str, ...] = (
-    "1m", "5m", "15m", "1h", "4h", "1d",
+    "1m", "5m", "15m", "1h", "4h", "1d", "1w", "1M",
 )
 
 
