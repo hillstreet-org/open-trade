@@ -52,6 +52,7 @@ __all__ = [
     "Portfolio", "Ledger",
     "SimulationEngine", "SimulationError", "InsufficientFunds", "InsufficientPosition",
     "Backtester", "BacktestConfig", "BacktestResult",
+    "Bar", "Signal", "buy_and_hold", "momentum", "sma_crossover",
     "PerformanceAnalyzer", "PerformanceMetrics",
     "FXConverter", "FXRate", "FXQuote", "StaticFXProvider", "FXProvider",
     "JsonSnapshotStore", "JournalStore", "RestartSafeStore",

@@ -13,9 +13,12 @@ from sqlalchemy.orm import Session
 from ..audit import record_audit
 from ..config import settings
 from ..db import get_db
+from ..mfa import issue_mfa_challenge
 from ..models import AgentConfig, Notification, TradingAccount, User
+from ..routers.mfa import mfa_required_for
 from ..schemas import (
     LoginRequest,
+    MFARequiredOut,
     RefreshRequest,
     RegisterRequest,
     TokenResponse,
@@ -119,8 +122,10 @@ async def register(
     return _token_response(db, user)
 
 
-@router.post("/login", response_model=TokenResponse)
-def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)) -> TokenResponse:
+@router.post("/login", response_model=None)
+def login(
+    payload: LoginRequest, request: Request, db: Session = Depends(get_db)
+) -> TokenResponse | MFARequiredOut:
     user = db.scalar(select(User).where(User.email == payload.email.lower()))
     if user is None or not verify_password(payload.password, user.password_hash):
         record_audit(
@@ -135,6 +140,52 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
         raise HTTPException(status_code=401, detail="invalid email or password")
     if not user.is_active:
         raise HTTPException(status_code=403, detail="account is disabled")
+
+    # -- second factor -----------------------------------------------------
+    # A correct password is not a session. If MFA is enrolled the caller gets a
+    # short-lived challenge token and must complete /mfa/verify. If the role
+    # requires MFA but enrollment never happened, the caller is told to enroll
+    # and is given no session at all.
+    if user.mfa_enrolled:
+        record_audit(
+            db,
+            action="auth.login",
+            user_id=user.id,
+            actor=user.email,
+            resource_type="user",
+            resource_id=user.id,
+            outcome="mfa_challenge",
+            ip_address=client_ip(request),
+            user_agent=request.headers.get("user-agent"),
+        )
+        db.flush()
+        return MFARequiredOut(
+            mfa_token=issue_mfa_challenge(user),
+            enrollment_required=False,
+            detail="Enter the code from your authenticator app to finish signing in.",
+        )
+
+    if mfa_required_for(user.role) or user.mfa_required:
+        record_audit(
+            db,
+            action="auth.login",
+            user_id=user.id,
+            actor=user.email,
+            resource_type="user",
+            resource_id=user.id,
+            outcome="mfa_enrollment_required",
+            ip_address=client_ip(request),
+            user_agent=request.headers.get("user-agent"),
+        )
+        db.flush()
+        return MFARequiredOut(
+            mfa_token=issue_mfa_challenge(user),
+            enrollment_required=True,
+            detail=(
+                "Two-factor authentication is required for this account and has not "
+                "been enrolled yet. Enroll an authenticator app to continue."
+            ),
+        )
 
     user.last_login_at = datetime.now(timezone.utc)
     record_audit(
@@ -166,7 +217,7 @@ def me(user: CurrentUser) -> UserWithPermissions:
     )
 
 
-@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
 def logout(user: CurrentUser, db: Session = Depends(get_db)) -> None:
     record_audit(db, action="auth.logout", user_id=user.id, actor=user.email)
     db.flush()

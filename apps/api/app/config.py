@@ -29,10 +29,6 @@ class Settings(BaseSettings):
     # SQLite by default so the API runs with no infrastructure; Postgres in
     # production via OPEN_TRADE_DATABASE_URL.
     database_url: str = "sqlite+pysqlite:///./open_trade.db"
-    # Postgres schema to pin the connection to. InsForge hosts the Open Trade
-    # tables in a dedicated schema on the shared instance so they never collide
-    # with InsForge's own auth/platform tables in ``public``.
-    db_schema: str | None = None
     db_echo: bool = False
     db_pool_size: int = 5
     db_max_overflow: int = 10
@@ -98,24 +94,6 @@ class Settings(BaseSettings):
     sqlite_dir: Path | None = None
     log_level: str = "INFO"
 
-    # -- object storage (Cloudflare R2, S3-compatible) ---------------------
-    # Used for exports, backtest artefacts and journal attachments. Left unset
-    # the app runs without object storage rather than failing to boot.
-    r2_endpoint: str | None = None
-    r2_bucket: str | None = None
-    r2_access_key_id: str | None = None
-    r2_secret_access_key: str | None = None
-    r2_region: str = "auto"
-
-    @property
-    def object_storage_configured(self) -> bool:
-        return bool(
-            self.r2_endpoint
-            and self.r2_bucket
-            and self.r2_access_key_id
-            and self.r2_secret_access_key
-        )
-
     # -- http / edge -------------------------------------------------------
     # Comma-separated list. Empty means "development defaults only".
     cors_origins: list[str] = Field(
@@ -142,6 +120,70 @@ class Settings(BaseSettings):
     composio_api_key: str | None = None
     open_connect_client_id: str | None = None
     open_connect_client_secret: str | None = None
+
+    # -- agent layer (providers / knowledge / memory / skills / tools) ------
+    # Sampling temperature for the narrator. Zero by default: a trading
+    # narrative should be reproducible, not creative.
+    agent_temperature: float = 0.0
+    agent_max_tokens: int = 900
+    # Per-call ceiling on a provider request. Shorter than the whole-cycle
+    # budget so one slow vendor cannot consume the entire run.
+    agent_provider_timeout_seconds: float = 45.0
+    # How many retrieved passages / memories / skills are injected per run.
+    agent_knowledge_limit: int = 4
+    agent_memory_limit: int = 3
+    agent_skill_limit: int = 2
+    # When true, a provider outage degrades the run to the deterministic
+    # narrator instead of failing it. Production wants true.
+    agent_degrade_on_provider_error: bool = True
+    # Public base URL, used to build absolute links in agent output.
+    public_base_url: str = "http://localhost:3000"
+
+    # -- secrets at rest ---------------------------------------------------
+    # Application key used to encrypt provider API keys and TOTP secrets before
+    # they touch the database. Required in production; in development a key is
+    # derived from the JWT secret so the app still boots with zero config.
+    secrets_key: str | None = None
+
+    # -- OAuth (authorization-code + PKCE) ---------------------------------
+    # One block per provider. A provider is only offered on the login page when
+    # both its client id and its redirect URI are configured.
+    oauth_google_client_id: str | None = None
+    oauth_google_client_secret: str | None = None
+    oauth_google_authorize_url: str = "https://accounts.google.com/o/oauth2/v2/auth"
+    oauth_google_token_url: str = "https://oauth2.googleapis.com/token"
+    oauth_google_userinfo_url: str = "https://openidconnect.googleapis.com/v1/userinfo"
+    oauth_google_scopes: str = "openid email profile"
+
+    oauth_github_client_id: str | None = None
+    oauth_github_client_secret: str | None = None
+    oauth_github_authorize_url: str = "https://github.com/login/oauth/authorize"
+    oauth_github_token_url: str = "https://github.com/login/oauth/access_token"
+    oauth_github_userinfo_url: str = "https://api.github.com/user"
+    oauth_github_scopes: str = "read:user user:email"
+
+    # Where the browser is sent back to after a successful OAuth callback.
+    oauth_redirect_uri: str = "http://localhost:3000/login"
+    # How long an authorization request (state + PKCE verifier) stays valid.
+    oauth_state_ttl_seconds: int = 600
+
+    # -- MFA ---------------------------------------------------------------
+    totp_issuer: str = "Open Trade"
+    totp_digits: int = 6
+    totp_interval_seconds: int = 30
+    # A code is accepted one step either side of now, to tolerate clock drift.
+    totp_valid_window: int = 1
+    recovery_code_count: int = 10
+
+    # -- invites -----------------------------------------------------------
+    invite_ttl_hours: int = 72
+
+    # -- Binance Earn analytics (read-only) --------------------------------
+    # Public market data only. There is deliberately no API key, no secret and
+    # no signed-endpoint setting here: this integration cannot place an order
+    # or move funds because it has no credential to do so with.
+    binance_earn_base_url: str = "https://api.binance.com"
+    binance_earn_timeout_seconds: float = 10.0
 
     @property
     def is_production(self) -> bool:
@@ -176,6 +218,12 @@ class Settings(BaseSettings):
                 problems.append("OPEN_TRADE_CORS_ORIGINS must list the frontend origin")
             if any(o.strip() == "*" for o in self.cors_origins):
                 problems.append("OPEN_TRADE_CORS_ORIGINS must not contain a wildcard")
+            if not self.secrets_key:
+                problems.append(
+                    "OPEN_TRADE_SECRETS_KEY must be set in production so provider keys "
+                    "and TOTP secrets are encrypted with a key that is not derived from "
+                    "the JWT secret"
+                )
         return problems
 
 

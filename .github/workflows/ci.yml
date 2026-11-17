@@ -39,14 +39,16 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          pip install -e packages/market_data -e packages/simulation -e apps/api
+          pip install -e packages/market_data -e packages/simulation -e apps/api -e agents
           pip install pytest pytest-asyncio httpx ruff
 
       - name: Lint (ruff)
-        run: ruff check apps packages database scripts
+        run: ruff check apps packages database scripts agents
 
       - name: Tests
-        run: pytest packages apps/api -q --junitxml=reports/pytest.xml
+        run: |
+          mkdir -p reports
+          pytest packages apps/api agents tests -q --junitxml=reports/pytest.xml
 
       - name: Upload test report
         if: always()
@@ -131,10 +133,14 @@ jobs:
         with:
           fetch-depth: 0
 
+      # The gitleaks *action* now requires a paid licence for organisations.
+      # The CLI is Apache-2.0 and needs no licence, so run it directly.
       - name: gitleaks
-        uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=8.28.0
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz" \
+            | tar -xz gitleaks
+          ./gitleaks detect --source . --redact --verbose --exit-code 1
 
   # ---------------------------------------------------------------------------
   # Migrations must apply cleanly against a real Postgres
@@ -165,16 +171,18 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          pip install -e packages/market_data -e packages/simulation -e apps/api
+          pip install -e packages/market_data -e packages/simulation -e apps/api -e agents
 
       - name: alembic upgrade head
         env:
           OPEN_TRADE_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/open_trade_ci
+          OPEN_TRADE_SECRETS_KEY: ci-only-not-a-real-secret-key-0000000000000=
         run: alembic upgrade head
 
       - name: alembic downgrade base (reversibility)
         env:
           OPEN_TRADE_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/open_trade_ci
+          OPEN_TRADE_SECRETS_KEY: ci-only-not-a-real-secret-key-0000000000000=
         run: alembic downgrade base
 
   # ---------------------------------------------------------------------------

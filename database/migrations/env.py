@@ -55,27 +55,13 @@ def run_migrations_online() -> None:
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
-        connect_args=(
-            {"options": f"-csearch_path={settings.db_schema}"}
-            if settings.db_schema and not settings.is_sqlite
-            else {}
-        ),
     )
     with connectable.connect() as connection:
-        # InsForge shares one Postgres instance; create the dedicated schema
-        # before Alembic writes its version table into it.
-        if settings.db_schema and not settings.is_sqlite:
-            from sqlalchemy import text as _text
-
-            connection.execute(_text(f'CREATE SCHEMA IF NOT EXISTS "{settings.db_schema}"'))
-            connection.commit()
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
             compare_type=True,
             render_as_batch=settings.is_sqlite,
-            version_table_schema=settings.db_schema if not settings.is_sqlite else None,
-            include_schemas=False,
         )
         with context.begin_transaction():
             context.run_migrations()

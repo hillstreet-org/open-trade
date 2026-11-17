@@ -35,14 +35,14 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          pip install -e packages/market_data -e packages/simulation -e apps/api
+          pip install -e packages/market_data -e packages/simulation -e apps/api -e agents
           pip install pytest pytest-asyncio httpx ruff
 
       - name: Lint
-        run: ruff check apps packages database scripts
+        run: ruff check apps packages database scripts agents
 
       - name: Tests
-        run: pytest packages apps/api -q
+        run: pytest packages apps/api agents tests -q
 
       - name: Changed files
         id: changed

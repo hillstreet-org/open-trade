@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import logging
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from open_trade_market_data import MarketDataUnavailable
 from open_trade_simulation import Side
 from open_trade_simulation.money import D, q2
 from sqlalchemy import select
@@ -14,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from ..audit import record_audit
 from ..db import get_db
-from ..models import AgentConfig, AgentEvent, AgentRun, TradingAccount
+from ..models import AgentEvent, AgentRun, TradingAccount
 from ..schemas import (
     AgentConfigOut,
     AgentConfigUpdate,
@@ -28,6 +27,8 @@ from ..services.agent import AgentEventQueue, AgentOrchestrator, Proposal
 
 router = APIRouter(prefix="/agent", tags=["agent"])
 
+logger = logging.getLogger(__name__)
+
 
 class _MarketView:
     """Narrowed market view handed to the orchestrator."""
@@ -38,6 +39,22 @@ class _MarketView:
     async def closes(self, symbol: str, limit: int) -> list[Decimal]:
         candles = await market_service().get_candles(symbol, "1h", limit=limit)
         return [D(str(c.close)) for c in candles]
+
+
+def _build_runtime(db: Session, user_id: str, account_id: str | None):
+    """Build the professional agent layer, or ``None`` if it is not usable.
+
+    A missing provider or an unapplied migration must not break the decision
+    cycle: the orchestrator falls back to its deterministic summary. That is why
+    this returns ``None`` rather than raising.
+    """
+    try:
+        from ..services import agent_layer
+
+        return agent_layer.build_runtime(db, user_id=user_id, account_id=account_id)
+    except Exception:  # noqa: BLE001 - the cycle must still run
+        logger.warning("agent layer unavailable; using deterministic narrative", exc_info=True)
+        return None
 
 
 @router.get("/config", response_model=AgentConfigOut)
@@ -118,7 +135,7 @@ async def run_agent(
         trading_svc.reconcile(db, account, engine)
         return row.id
 
-    orchestrator = AgentOrchestrator(db)
+    orchestrator = AgentOrchestrator(db, runtime=_build_runtime(db, user.id, account.id))
     run = await orchestrator.run_cycle(
         user_id=user.id,
         account=account,

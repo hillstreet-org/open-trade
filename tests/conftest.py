@@ -34,6 +34,11 @@ os.environ["OPEN_TRADE_SCHEDULER_ENABLED"] = "false"
 os.environ["OPEN_TRADE_MARKET_ENABLE_WS"] = "false"
 os.environ["OPEN_TRADE_JWT_SECRET"] = "qa-test-secret-not-a-production-value"
 os.environ["OPEN_TRADE_LOG_LEVEL"] = "WARNING"
+# The auth limiter allows 10 attempts/minute per client. The suite registers and
+# logs in far more often than that from a single test client, so leaving it on
+# makes the whole run fail with 429s that have nothing to do with the code under
+# test. Rate limiting itself is covered by its own unit tests.
+os.environ["OPEN_TRADE_RATE_LIMIT_ENABLED"] = "false"
 
 
 # ---------------------------------------------------------------------------
