@@ -7,7 +7,7 @@
 #      app process, so `alembic upgrade head` and the API open the same database.
 #   2. It runs as a non-root user.
 
-FROM python:3.11-slim AS base
+FROM python:3.15-slim AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
