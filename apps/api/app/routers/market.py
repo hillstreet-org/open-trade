@@ -57,6 +57,26 @@ async def status(user=Depends(require_permission("market:read"))) -> FeedStatusO
     return FeedStatusOut(**market_service().status().to_dict())
 
 
+@router.get("/fx")
+async def fx_status(
+    force: bool = Query(default=False, description="Re-quote now instead of serving the cache"),
+    user=Depends(require_permission("market:read")),
+) -> dict:
+    """The PHP/USDT reference rate, its source and its true age.
+
+    ``force=true`` re-quotes immediately instead of serving the cached rate, so
+    the UI can offer a manual refresh without waiting for the background tick.
+    """
+    converter = fx_converter()
+    rate = await converter.rate(force=force)
+    payload = rate.to_dict()
+    payload["age_seconds"] = round(converter.age_seconds() or 0.0, 1)
+    payload["stale"] = (converter.age_seconds() or 0.0) > converter.max_age_seconds
+    payload["refresh_interval_seconds"] = settings.fx_refresh_interval_seconds
+    payload["server_time"] = datetime.now(timezone.utc).isoformat()
+    return payload
+
+
 @router.get("/candles", response_model=list[CandleOut])
 async def candles(
     symbol: str = Query(default="BTCUSDT"),

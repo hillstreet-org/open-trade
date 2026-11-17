@@ -63,8 +63,14 @@ class Settings(BaseSettings):
 
     # -- fx ----------------------------------------------------------------
     fx_php_per_usdt: float = 58.50
-    fx_provider: str = "static"  # static | exchangerate
+    # "live" quotes PHP per USDT from public endpoints and refreshes itself;
+    # "static" pins fx_php_per_usdt (tests / air-gapped deployments).
+    fx_provider: str = "live"  # live | static
     fx_max_age_seconds: float = 300.0
+    # How often the background task re-quotes. 0 disables the background refresh
+    # (each request then refreshes on demand).
+    fx_refresh_interval_seconds: float = 60.0
+    fx_timeout_seconds: float = 8.0
 
     # -- scheduler ---------------------------------------------------------
     scheduler_enabled: bool = True

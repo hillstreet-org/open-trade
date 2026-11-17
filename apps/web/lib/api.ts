@@ -160,6 +160,18 @@ export const api = {
 
   // market
   marketOverview: () => get<MarketOverview>("/market/overview"),
+  marketFx: (force = false) =>
+    get<{
+      php_per_usdt: string;
+      observed_at: string;
+      source: string;
+      is_live: boolean;
+      note: string;
+      age_seconds: number;
+      stale: boolean;
+      refresh_interval_seconds: number;
+      server_time: string;
+    }>(`/market/fx${force ? "?force=true" : ""}`),
   candles: (symbol: string, interval = "1h", limit = 200) =>
     get<Candle[]>(`/market/candles?symbol=${symbol}&interval=${interval}&limit=${limit}`),
   quality: (interval = "1h") =>
