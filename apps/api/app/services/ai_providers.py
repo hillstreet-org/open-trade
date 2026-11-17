@@ -182,7 +182,9 @@ def store_key(provider: AIProvider, api_key: str) -> None:
     """Encrypt and attach a key to a provider row. Plaintext is not retained."""
     provider.api_key_ciphertext = encrypt_secret(api_key)
     provider.api_key_masked = mask_secret(api_key)
-    provider.api_key_fingerprint = secret_fingerprint(api_key)
+    # Fingerprint the ciphertext, not the plaintext: it is a display handle,
+    # and the plaintext must not be fed to any hash.
+    provider.api_key_fingerprint = secret_fingerprint(provider.api_key_ciphertext)
     if not provider.api_key_secret_ref:
         # The row may not have been flushed yet, so fall back to the fingerprint
         # (which is stable and unique enough) rather than the primary key.

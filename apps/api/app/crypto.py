@@ -89,6 +89,32 @@ def mask_secret(plaintext: str) -> str:
     return f"{prefix}…{plaintext[-4:]}"
 
 
+def secret_fingerprint(ciphertext: str) -> str:
+    """Stable, non-reversible display identifier for a *stored* secret.
+
+    Takes the Fernet ciphertext, never the plaintext. The ciphertext is
+    already a keyed AEAD output, so hashing it is not password hashing and
+    reveals nothing about the key: it only gives operators a short, stable
+    handle to tell two stored keys apart. Callers must pass
+    ``provider.api_key_ciphertext``.
+    """
+    return hashlib.sha256(ciphertext.encode()).hexdigest()[:12]
+
+
+def mask_secret(plaintext: str) -> str:
+    """A display-safe form: provider prefix plus the last four characters.
+
+    ``sk-or-v1-9e61…f2196`` -> ``sk-or-v1-…2196``. Short secrets are fully
+    masked so a 6-character key cannot be reconstructed from the mask.
+    """
+    if not plaintext:
+        return ""
+    if len(plaintext) <= 8:
+        return "•" * len(plaintext)
+    prefix = plaintext[:8] if plaintext.startswith(("sk-", "sk_", "xai-")) else plaintext[:4]
+    return f"{prefix}…{plaintext[-4:]}"
+
+
 # Domain-separation key for display fingerprints. This is NOT a secret and NOT
 # a password hash: it only makes the fingerprint unlinkable to a plain SHA-256
 # of the value, so a leaked fingerprint cannot be matched against a rainbow

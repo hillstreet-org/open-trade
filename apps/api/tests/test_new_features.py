@@ -56,10 +56,17 @@ def test_mask_fully_hides_short_secrets():
 
 
 def test_fingerprint_is_stable_and_not_reversible():
-    a = secret_fingerprint("sk-test-value-1")
-    assert a == secret_fingerprint("sk-test-value-1")
-    assert a != secret_fingerprint("sk-test-value-2")
+    # The fingerprint is taken over the *stored ciphertext*, so it is stable
+    # for a given stored value (Fernet embeds a timestamp, so re-encrypting
+    # the same plaintext yields different ciphertext by design).
+    stored_a = encrypt_secret("sk-test-value-1")
+    stored_b = encrypt_secret("sk-test-value-2")
+    a = secret_fingerprint(stored_a)
+    assert a == secret_fingerprint(stored_a)
+    assert a != secret_fingerprint(stored_b)
     assert len(a) == 12
+    # It must not be a digest of the plaintext.
+    assert a != hashlib.sha256(b"sk-test-value-1").hexdigest()[:12]
 
 
 # -- TOTP -------------------------------------------------------------------
