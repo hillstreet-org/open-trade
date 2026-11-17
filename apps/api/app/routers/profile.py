@@ -19,12 +19,14 @@ from sqlalchemy.orm import Session
 from ..audit import record_audit
 from ..db import get_db
 from ..models import RefreshToken, User
+from ..services import login_activity
 from ..schemas import PasswordChange, ProfileUpdate, UserWithPermissions
 from ..security import (
     CurrentUser,
     client_ip,
     hash_password,
     permissions_for,
+    require_permission,
     verify_password,
 )
 
@@ -216,3 +218,75 @@ def revoke_all_sessions(
     )
     db.flush()
     return {"revoked": int(revoked or 0)}
+
+
+@router.get("/login-activity")
+def login_activity_list(
+    user=Depends(require_permission("profile:read")), db: Session = Depends(get_db)
+) -> dict:
+    """Login history: date and time, device, browser, location, IP, and whether
+    the session is the current one. Failed attempts are included so the owner
+    can see someone trying passwords."""
+    rows = login_activity.activity_for(db, user.id, limit=60)
+    return {
+        "current": next(
+            (
+                {
+                    "id": a.id,
+                    "created_at": a.created_at.isoformat() if a.created_at else None,
+                    "device": a.device,
+                    "browser": a.browser,
+                    "location": a.location,
+                    "ip_address": a.ip_address,
+                }
+                for a in rows
+                if a.is_current and a.outcome == "success"
+            ),
+            None,
+        ),
+        "sessions": login_activity.active_sessions(db, user.id),
+        "activity": [
+            {
+                "id": a.id,
+                "created_at": a.created_at.isoformat() if a.created_at else None,
+                "outcome": a.outcome,
+                "device": a.device,
+                "browser": a.browser,
+                "location": a.location,
+                "ip_address": a.ip_address,
+                "is_current": a.is_current,
+                "detail": a.detail,
+            }
+            for a in rows
+        ],
+    }
+
+
+@router.post("/sessions/{activity_id}/revoke")
+def revoke_one_session(
+    activity_id: str,
+    request: Request,
+    user=Depends(require_permission("profile:write")),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Revoke a single session by revoking the refresh token behind it.
+
+    Revoking the refresh token is what makes this real: the client can no longer
+    refresh, so the session ends when its access token expires. Returns how many
+    it revoked so the caller can tell "revoked" from "already gone"."""
+    revoked = login_activity.revoke_session(db, user.id, activity_id)
+    record_audit(
+        db,
+        action="profile.session_revoked",
+        user_id=user.id,
+        actor=user.email,
+        resource_type="login_activity",
+        resource_id=activity_id,
+        ip_address=client_ip(request),
+        detail={"refresh_tokens_revoked": revoked},
+    )
+    db.flush()
+    if revoked == 0:
+        # Not an error the user caused; report it honestly rather than 500.
+        return {"revoked": 0, "detail": "that session was already inactive"}
+    return {"revoked": revoked}

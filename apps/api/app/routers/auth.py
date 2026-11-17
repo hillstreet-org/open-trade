@@ -25,6 +25,7 @@ from ..schemas import (
     UserOut,
     UserWithPermissions,
 )
+from ..services import login_activity
 from ..security import (
     CurrentUser,
     client_ip,
@@ -41,9 +42,33 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
-def _token_response(db: Session, user: User) -> TokenResponse:
+def _token_response(
+    db: Session,
+    user: User,
+    request: Request | None = None,
+    *,
+    record: bool = True,
+) -> TokenResponse:
     access, expires = create_access_token(user)
     refresh = issue_refresh_token(db, user)
+
+    if record:
+        # A session only exists once a refresh token is issued, so this is the
+        # correct place to record the login and flag it as the current one.
+        ctx = login_activity.RequestContext(
+            ip=client_ip(request) if request is not None else None,
+            user_agent=request.headers.get("user-agent") if request is not None else None,
+        )
+        row = login_activity.record_login(
+            db,
+            user_id=user.id,
+            email=user.email,
+            ctx=ctx,
+            outcome="success",
+            refresh_token=refresh,
+        )
+        login_activity.mark_current(db, user.id, row.session_fingerprint)
+
     return TokenResponse(
         access_token=access,
         refresh_token=refresh,
@@ -137,6 +162,19 @@ def login(
             user_agent=request.headers.get("user-agent"),
             detail={"reason": "invalid credentials"},
         )
+        # Record the failure against the account when it exists, so the owner
+        # sees someone guessing; otherwise against the email that was tried.
+        login_activity.record_login(
+            db,
+            user_id=user.id if user is not None else None,
+            email=payload.email.lower(),
+            ctx=login_activity.RequestContext(
+                ip=client_ip(request), user_agent=request.headers.get("user-agent")
+            ),
+            outcome="failure",
+            detail="invalid credentials",
+        )
+        db.flush()
         raise HTTPException(status_code=401, detail="invalid email or password")
     if not user.is_active:
         raise HTTPException(status_code=403, detail="account is disabled")
@@ -199,7 +237,7 @@ def login(
         user_agent=request.headers.get("user-agent"),
     )
     db.flush()
-    return _token_response(db, user)
+    return _token_response(db, user, request)
 
 
 @router.post("/refresh", response_model=TokenResponse)

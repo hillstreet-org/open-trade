@@ -802,3 +802,33 @@ class PersonalToken(Base, TimestampMixin):
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class LoginActivity(Base, TimestampMixin):
+    """One sign-in attempt: successful, failed, or an MFA challenge.
+
+    Recording failures is deliberate — an account owner needs to see someone
+    trying passwords, not just the logins that worked.
+
+    ``session_fingerprint`` ties a success to the refresh token it issued, using
+    a truncated hash rather than the token itself, so revoking a row here can
+    revoke the real session without this table becoming a credential store.
+    """
+
+    __tablename__ = "login_activity"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("log"))
+    user_id: Mapped[str | None] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    # Kept even when no user matched, so a failed attempt is still attributable.
+    email: Mapped[str] = mapped_column(String(320), nullable=False, index=True)
+    outcome: Mapped[str] = mapped_column(String(24), nullable=False, default="success")
+    ip_address: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    user_agent: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    device: Mapped[str] = mapped_column(String(48), nullable=False, default="Unknown")
+    browser: Mapped[str] = mapped_column(String(48), nullable=False, default="Unknown")
+    location: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    session_fingerprint: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    detail: Mapped[str | None] = mapped_column(Text, nullable=True)

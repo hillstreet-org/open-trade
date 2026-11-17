@@ -423,3 +423,42 @@ export interface CreatedToken {
   expires_at: string | null;
   warning: string;
 }
+
+/** One sign-in attempt, successful or failed. */
+export interface LoginActivityEntry {
+  id: string;
+  created_at: string | null;
+  outcome: "success" | "failure" | "mfa_challenge" | "blocked" | string;
+  device: string;
+  browser: string;
+  location: string | null;
+  ip_address: string | null;
+  is_current: boolean;
+  detail: string | null;
+}
+
+/** A live session, tied to a refresh token that can still be exchanged. */
+export interface LoginSession {
+  id: string;
+  created_at: string | null;
+  device: string;
+  browser: string;
+  location: string | null;
+  ip_address: string | null;
+  is_current: boolean;
+  active: boolean;
+  revoked: boolean;
+}
+
+export interface LoginActivityResponse {
+  current: {
+    id: string;
+    created_at: string | null;
+    device: string;
+    browser: string;
+    location: string | null;
+    ip_address: string | null;
+  } | null;
+  sessions: LoginSession[];
+  activity: LoginActivityEntry[];
+}
