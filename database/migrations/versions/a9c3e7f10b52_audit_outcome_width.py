@@ -40,19 +40,23 @@ _OLD_LENGTH = 16
 
 
 def upgrade() -> None:
-    op.alter_column(
-        "audit_logs",
-        "outcome",
-        existing_type=sa.String(length=_OLD_LENGTH),
-        type_=sa.String(length=_NEW_LENGTH),
-        existing_nullable=False,
-        existing_server_default=None,
-    )
+    # ``batch_alter_table`` so this also runs on SQLite, which has no
+    # ``ALTER COLUMN ... TYPE``. The test suite migrates a throwaway SQLite
+    # database to head, and a plain alter_column would fail there with
+    # "near ALTER: syntax error" -- the migration has to work on both.
+    with op.batch_alter_table("audit_logs") as batch:
+        batch.alter_column(
+            "outcome",
+            existing_type=sa.String(length=_OLD_LENGTH),
+            type_=sa.String(length=_NEW_LENGTH),
+            existing_nullable=False,
+            existing_server_default=None,
+        )
 
 
 def downgrade() -> None:
     # Narrowing back can only succeed if no row holds a longer value. Fail
-    # loudly rather than let Postgres truncate audit history.
+    # loudly rather than let the database truncate audit history.
     conn = op.get_bind()
     too_long = conn.execute(
         sa.text("SELECT count(*) FROM audit_logs WHERE length(outcome) > :n"),
@@ -63,11 +67,11 @@ def downgrade() -> None:
             f"cannot downgrade: {too_long} audit_logs row(s) hold an outcome "
             f"longer than {_OLD_LENGTH} characters"
         )
-    op.alter_column(
-        "audit_logs",
-        "outcome",
-        existing_type=sa.String(length=_NEW_LENGTH),
-        type_=sa.String(length=_OLD_LENGTH),
-        existing_nullable=False,
-        existing_server_default=None,
-    )
+    with op.batch_alter_table("audit_logs") as batch:
+        batch.alter_column(
+            "outcome",
+            existing_type=sa.String(length=_NEW_LENGTH),
+            type_=sa.String(length=_OLD_LENGTH),
+            existing_nullable=False,
+            existing_server_default=None,
+        )

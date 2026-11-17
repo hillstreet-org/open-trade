@@ -152,9 +152,12 @@ def test_mfa_login_records_a_revocable_session(client, unenrolled_admin):
     )
     assert activity.status_code == 200, activity.text
     payload = activity.json()
-    rows = payload.get("items", payload) if isinstance(payload, dict) else payload
+    rows = payload["activity"]
     assert rows, "the MFA login left no login-activity row"
     assert any(r.get("outcome") == "success" for r in rows)
+    # The session must also be listed as revocable, not just present in history.
+    assert payload["sessions"], "the MFA session is not listed as an active session"
+    assert payload["current"] is not None, "the MFA session is not marked current"
 
 
 def _user(ref):
