@@ -220,6 +220,15 @@ def auto_trade_status(
             for s in str(values.get("auto_trade_symbols") or "").split(",")
             if s.strip()
         ],
+        "active_symbols": [
+            s.strip().upper()
+            for s in str(values.get("auto_trade_active_symbols") or "").split(",")
+            if s.strip()
+        ],
+        "all_in": bool(values.get("auto_trade_all_in", True)),
+        "strategy": "buy_low_sell_high",
+        "band_pct": float(values.get("auto_trade_band_pct", 1.0) or 1.0),
+        "lookback": int(values.get("auto_trade_lookback", 48) or 48),
         "last_event_status": last.status if last else None,
         "last_event_at": last.created_at.isoformat() if last else None,
         "simulated": True,

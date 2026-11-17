@@ -49,6 +49,26 @@ FIELDS: tuple[Field, ...] = (
     Field("risk_max_daily_loss_pct", "Max daily loss (%)", "number", 10.0, 0.1, 100, "%"),
     Field("risk_max_drawdown_pct", "Max drawdown (%)", "number", 25.0, 0.1, 100, "%"),
     Field("risk_max_open_positions", "Max open positions", "int", 3, 1, 50, ""),
+    Field(
+        "auto_trade_band_pct",
+        "Buy-low / sell-high band (%)",
+        "number",
+        1.0,
+        0.1,
+        20,
+        "%",
+        help="How far from the recent mean counts as low or high",
+    ),
+    Field(
+        "auto_trade_lookback",
+        "Strategy lookback (candles)",
+        "int",
+        48,
+        10,
+        200,
+        "1h",
+        help="Number of 1h candles the mean is taken over",
+    ),
 )
 
 BY_KEY = {f.key: f for f in FIELDS}
@@ -62,7 +82,12 @@ EXTRA_DEFAULTS: dict[str, Any] = {
     "confirm_orders": True,
     "auto_trade_enabled": False,
     "auto_trade_interval_seconds": 900,
-    "auto_trade_symbols": "BTCUSDT,ETHUSDT",
+    # BTC and ETH run first; SOL is configured but idle until switched on.
+    "auto_trade_symbols": "BTCUSDT,ETHUSDT,SOLUSDT",
+    "auto_trade_active_symbols": "BTCUSDT,ETHUSDT",
+    "auto_trade_all_in": True,
+    "auto_trade_lookback": 48,
+    "auto_trade_band_pct": 1.0,
 }
 
 DEFAULTS: dict[str, Any] = {f.key: f.default for f in FIELDS} | EXTRA_DEFAULTS

@@ -366,3 +366,60 @@ export interface IntegrationCapabilities {
   write_routes: number;
   read_only: boolean;
 }
+
+/** A custom MCP server an agent can connect to (inbound) or call (outbound). */
+export interface McpServer {
+  id: string;
+  slug: string;
+  display_name: string;
+  description: string | null;
+  transport: "http" | "sse" | "stdio";
+  endpoint_url: string | null;
+  direction: "inbound" | "outbound";
+  auth_type: string;
+  has_credential: boolean;
+  tools: string[];
+  enabled: boolean;
+  last_status: string | null;
+  last_checked_at: string | null;
+  last_error: string | null;
+}
+
+export interface McpTemplate {
+  id: string;
+  label: string;
+  description: string;
+  direction: "inbound" | "outbound";
+  scopes: string[];
+  tools: string[];
+}
+
+export interface TokenScope {
+  id: string;
+  label: string;
+  description: string;
+}
+
+export interface PersonalToken {
+  id: string;
+  name: string;
+  kind: "personal" | "developer" | "mcp";
+  prefix: string;
+  scopes: string[];
+  created_at: string | null;
+  last_used_at: string | null;
+  expires_at: string | null;
+  revoked: boolean;
+  active: boolean;
+}
+
+/** Returned once at creation — the plaintext is never retrievable again. */
+export interface CreatedToken {
+  id: string;
+  name: string;
+  kind: string;
+  scopes: string[];
+  token: string;
+  expires_at: string | null;
+  warning: string;
+}

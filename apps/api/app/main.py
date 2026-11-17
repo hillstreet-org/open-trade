@@ -23,6 +23,7 @@ from .routers import (
     binance_readonly,
     health,
     integrations,
+    mcp_tokens,
     invites,
     market,
     mfa,
@@ -174,6 +175,7 @@ for router in (
     ai_providers.router,
     notifications.router,
     integrations.router,
+    mcp_tokens.router,
     settings_router.router,
     health.router,
 ):

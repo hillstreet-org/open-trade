@@ -47,6 +47,7 @@ import type {
   BotReport,
   CandlesResponse,
   CoverageResponse,
+  CreatedToken,
   EarningsReport,
   FreshnessResponse,
   IntegrationAudit,
@@ -54,6 +55,10 @@ import type {
   MarginReport,
   MarketDataHealth,
   MarketPricesResponse,
+  McpServer,
+  McpTemplate,
+  PersonalToken,
+  TokenScope,
   PortfolioHistory,
   PortfolioReport,
   ReconciliationHistory,
@@ -221,6 +226,20 @@ export const api = {
   updateIntegration: (id: string, body: { enabled?: boolean; display_name?: string }) =>
     patch<Integration>(`/integrations/${id}`, body),
   disconnectIntegration: (id: string) => del<void>(`/integrations/${id}`),
+
+  // custom MCP servers (inbound and outbound)
+  mcpServers: () => get<McpServer[]>("/integrations/mcp"),
+  mcpTemplates: () => get<McpTemplate[]>("/integrations/mcp/templates"),
+  createMcp: (body: Record<string, unknown>) => post<{ id: string }>("/integrations/mcp", body),
+  deleteMcp: (id: string) => del<void>(`/integrations/mcp/${id}`),
+
+  // personal / developer tokens
+  tokenScopes: () =>
+    get<{ scopes: TokenScope[]; excluded: string[]; note: string }>("/integrations/tokens/scopes"),
+  tokens: () => get<PersonalToken[]>("/integrations/tokens"),
+  createToken: (body: Record<string, unknown>) =>
+    post<CreatedToken>("/integrations/tokens", body),
+  revokeToken: (id: string) => del<void>(`/integrations/tokens/${id}`),
 
   sessions: () => get<SessionInfo[]>("/profile/sessions"),
   revokeAllSessions: () => post<{ revoked: number }>("/profile/sessions/revoke-all"),

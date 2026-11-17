@@ -8,7 +8,17 @@ import { api } from "@/lib/api";
 import { ago, money, pct, php, tone } from "@/lib/format";
 import type { Candle, MarketOverview } from "@/lib/types";
 
-const INTERVALS = ["15m", "1h", "4h", "1d"];
+// Binance-style ranges. "1y" and "max" are resolved to a candle interval and a
+// limit that reaches back to the pair's earliest available data.
+const RANGES = [
+  { key: "1d", label: "1D", interval: "15m", limit: 96 },
+  { key: "1w", label: "1W", interval: "1h", limit: 168 },
+  { key: "1m", label: "1M", interval: "4h", limit: 180 },
+  { key: "1y", label: "1Y", interval: "1d", limit: 365 },
+  { key: "max", label: "MAX", interval: "1w", limit: 1000 },
+] as const;
+
+type RangeKey = (typeof RANGES)[number]["key"];
 
 function Sparkline({ candles }: { candles: Candle[] }) {
   if (candles.length < 2) return <div className="h-16" />;
@@ -39,8 +49,11 @@ export default function MarketPage() {
   const [data, setData] = useState<MarketOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [interval, setInterval] = useState("1h");
+  const [range, setRange] = useState<RangeKey>("1w");
   const [series, setSeries] = useState<Record<string, Candle[]>>({});
+  const active = RANGES.find((r) => r.key === range) ?? RANGES[1];
+  const interval = active.interval;
+  const limit = active.limit;
 
   const load = useCallback(async () => {
     try {
@@ -50,7 +63,7 @@ export default function MarketPage() {
       const entries = await Promise.all(
         overview.tickers.map(async (t) => {
           try {
-            return [t.symbol, await api.candles(t.symbol, interval, 120)] as const;
+            return [t.symbol, await api.candles(t.symbol, interval, limit)] as const;
           } catch {
             return [t.symbol, []] as const;
           }
@@ -81,15 +94,15 @@ export default function MarketPage() {
         actions={
           <>
             <div className="flex rounded-lg border border-ink-700 p-0.5">
-              {INTERVALS.map((i) => (
+              {RANGES.map((r) => (
                 <button
-                  key={i}
-                  onClick={() => setInterval(i)}
+                  key={r.key}
+                  onClick={() => setRange(r.key)}
                   className={`rounded-md px-2 py-1 text-2xs font-medium ${
-                    interval === i ? "bg-ink-700 text-slate-100" : "text-slate-500"
+                    range === r.key ? "bg-ink-700 text-slate-100" : "text-slate-500"
                   }`}
                 >
-                  {i}
+                  {r.label}
                 </button>
               ))}
             </div>

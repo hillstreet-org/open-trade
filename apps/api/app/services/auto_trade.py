@@ -31,7 +31,7 @@ from ..audit import record_audit
 from ..models import AgentConfig, AgentEvent, Notification, TradingAccount
 from . import settings_service
 from . import trading as trading_svc
-from .agent import AgentEventQueue, AgentOrchestrator, Proposal
+from .agent import AgentEventQueue, Proposal
 from .risk import RiskEngine
 
 logger = logging.getLogger(__name__)
@@ -54,6 +54,7 @@ class AutoTradeResult:
     skipped: int = 0
     errors: list[str] = field(default_factory=list)
     order_ids: list[str] = field(default_factory=list)
+    decisions: list[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -66,6 +67,7 @@ class AutoTradeResult:
             "skipped": self.skipped,
             "errors": self.errors,
             "order_ids": self.order_ids,
+            "decisions": self.decisions,
             "simulated": True,
             "live_trading": False,
         }
@@ -78,6 +80,73 @@ def _symbols(values: dict) -> list[str]:
     else:
         items = str(raw).split(",")
     return [s.strip().upper() for s in items if str(s).strip()]
+
+
+def _active_symbols(values: dict) -> list[str]:
+    """Symbols the loop may actually trade.
+
+    ``auto_trade_symbols`` is the configured universe; ``auto_trade_active_symbols``
+    is the subset switched on. Keeping them separate is what lets SOL/USDT sit
+    configured-but-idle until someone turns it on, without editing code.
+    """
+    configured = _symbols(values)
+    active_raw = values.get("auto_trade_active_symbols")
+    if not active_raw:
+        return configured
+    active = {
+        s.strip().upper()
+        for s in (active_raw if isinstance(active_raw, list) else str(active_raw).split(","))
+        if str(s).strip()
+    }
+    return [s for s in configured if s in active]
+
+
+def _all_in(values: dict) -> bool:
+    """Whether each new position takes the whole available balance."""
+    return bool(values.get("auto_trade_all_in", True))
+
+
+def _lookback(values: dict) -> int:
+    try:
+        return max(10, min(200, int(values.get("auto_trade_lookback", 48))))
+    except (TypeError, ValueError):
+        return 48
+
+
+def _band_pct(values: dict) -> Decimal:
+    """How far below the recent mean counts as "low" (and above as "high")."""
+    try:
+        return Decimal(str(values.get("auto_trade_band_pct", 1.0)))
+    except (TypeError, ValueError):
+        return Decimal("1.0")
+
+
+def buy_low_sell_high_signal(
+    closes: list[Decimal], *, band_pct: Decimal
+) -> tuple[str, Decimal, Decimal]:
+    """Classify the latest close against its recent mean.
+
+    Returns ``(action, deviation_pct, mean)`` where action is ``buy``, ``sell``
+    or ``hold``. Deliberately simple and explainable: a paper-trading strategy
+    should be auditable, not a black box. The mean is the reference; a close
+    more than ``band_pct`` below it is "low", more than ``band_pct`` above it is
+    "high".
+
+    This is a *signal generator only*. It never places an order — the caller
+    passes the result through the risk gate and the simulation engine.
+    """
+    if len(closes) < 5:
+        return "hold", Decimal("0"), Decimal("0")
+    window = closes[-min(len(closes), 200) :]
+    mean = sum(window, Decimal("0")) / Decimal(len(window))
+    if mean <= 0:
+        return "hold", Decimal("0"), mean
+    deviation = (window[-1] - mean) / mean * Decimal("100")
+    if deviation <= -band_pct:
+        return "buy", deviation, mean
+    if deviation >= band_pct:
+        return "sell", deviation, mean
+    return "hold", deviation, mean
 
 
 def _due(db: Session, user_id: str, values: dict) -> bool:
@@ -195,7 +264,10 @@ async def run_cycle_for_user(
         db.flush()
         return result
 
-    symbols = _symbols(values) or ["BTCUSDT", "ETHUSDT"]
+    symbols = _active_symbols(values) or ["BTCUSDT", "ETHUSDT"]
+    all_in = _all_in(values)
+    lookback = _lookback(values)
+    band = _band_pct(values)
 
     async def execute(proposal: Proposal, price: Decimal) -> str:
         # Re-check the per-order gate with the user's own limits. The
@@ -220,52 +292,99 @@ async def run_cycle_for_user(
         )
         return row.id
 
-    orchestrator = AgentOrchestrator(db)
-    try:
-        run = await orchestrator.run_cycle(
-            user_id=user_id,
-            account=account,
-            market=market,
-            trigger="scheduled",
-            objective=f"Automated paper cycle over {', '.join(symbols)}",
-            execute=execute,
+    # --- buy-low / sell-high, evaluated per symbol -------------------------
+    #
+    # The strategy is deterministic and runs before the agent: the agent may
+    # explain or veto, but the numbers come from the engine. Each symbol is
+    # evaluated independently so BTC and ETH can be in different states.
+    decisions: list[dict] = []
+    for symbol in symbols:
+        try:
+            candles = await market.get_candles(symbol, "1h", limit=lookback)
+            closes = [c.close for c in candles if c.is_closed] or [c.close for c in candles]
+            price = await market.get_price(symbol)
+        except Exception as exc:  # noqa: BLE001 - one symbol must not stop the rest
+            result.errors.append(f"{symbol}: market data unavailable ({exc})")
+            continue
+
+        action, deviation, mean = buy_low_sell_high_signal(closes, band_pct=band)
+        pos = engine.portfolio.position(symbol)
+        held = pos.quantity > 0
+
+        # All-in sizing: a buy takes the whole available balance, a sell closes
+        # the whole position. The risk gate still caps it at max position %.
+        if action == "buy" and not held:
+            target_weight = Decimal("1") if all_in else Decimal("0.5")
+        elif action == "sell" and held:
+            target_weight = Decimal("0")
+        else:
+            decisions.append(
+                {
+                    "symbol": symbol,
+                    "action": "hold",
+                    "deviation_pct": str(round(deviation, 4)),
+                    "mean": str(mean),
+                    "price": str(price),
+                    "reason": (
+                        f"{action} signal but position already {'open' if held else 'flat'}"
+                        if action != "hold"
+                        else f"within ±{band}% of the {len(closes)}-candle mean"
+                    ),
+                    "executed": False,
+                }
+            )
+            continue
+
+        proposal = Proposal(
+            symbol=symbol,
+            target_weight=target_weight,
+            strategy_id="buy_low_sell_high",
+            rationale=(
+                f"close is {deviation:.2f}% vs the {len(closes)}-candle mean "
+                f"({mean:.2f}); band ±{band}%"
+            ),
         )
-    except Exception as exc:  # noqa: BLE001 - one user must not kill the loop
-        logger.exception("automated cycle failed for %s", user_id)
-        result.reason = f"cycle failed: {exc}"
-        result.errors.append(str(exc))
-        _notify(
-            db,
-            user_id,
-            "Automated paper cycle failed",
-            f"The scheduled cycle raised: {exc}. No orders were placed by it.",
-            "/agent",
-        )
-        db.flush()
-        return result
+        try:
+            order_id = await execute(proposal, price)
+            decisions.append(
+                {
+                    "symbol": symbol,
+                    "action": action,
+                    "deviation_pct": str(round(deviation, 4)),
+                    "mean": str(mean),
+                    "price": str(price),
+                    "target_weight": str(target_weight),
+                    "order_id": order_id,
+                    "executed": True,
+                }
+            )
+            result.order_ids.append(order_id)
+        except Exception as exc:  # noqa: BLE001
+            decisions.append(
+                {
+                    "symbol": symbol,
+                    "action": action,
+                    "deviation_pct": str(round(deviation, 4)),
+                    "price": str(price),
+                    "executed": False,
+                    "reason": str(exc),
+                }
+            )
+            result.errors.append(f"{symbol}: {exc}")
 
     result.ran = True
-    result.proposals = len(run.proposals)
-    # ``run.decisions`` is the authoritative record: each entry says whether the
-    # proposal was accepted and whether it actually reached the engine.
-    decisions = run.decisions or []
-    executed = [d for d in decisions if d.get("executed")]
-    result.executed = len(executed)
-    result.order_ids = [d["order_id"] for d in executed if d.get("order_id")]
+    result.proposals = len([d for d in decisions if d["action"] != "hold"])
+    result.executed = len(result.order_ids)
     result.skipped = max(0, result.proposals - result.executed)
-    result.reason = run.status
-    # Surface *why* nothing executed, so a user is never left guessing.
-    if result.proposals and not result.executed:
-        reasons = sorted({str(d.get("reason", "")) for d in decisions if d.get("reason")})
-        if reasons:
-            result.errors = reasons[:3]
+    result.reason = "completed"
+    result.decisions = decisions
 
     if result.executed:
         _notify(
             db,
             user_id,
             f"{result.executed} simulated order(s) placed",
-            "Automated paper trading executed against the simulation engine. "
+            "Buy-low / sell-high executed against the simulation engine. "
             "No real funds moved.",
             "/trade",
         )
@@ -275,13 +394,16 @@ async def run_cycle_for_user(
         action="auto_trade.cycle",
         user_id=user_id,
         actor="scheduler",
-        resource_type="agent_run",
-        resource_id=run.id,
+        resource_type="account",
+        resource_id=account.id,
         detail={
+            "strategy": "buy_low_sell_high",
+            "symbols": symbols,
+            "all_in": all_in,
             "proposals": result.proposals,
             "executed": result.executed,
             "skipped": result.skipped,
-            "status": run.status,
+            "decisions": decisions,
             "simulated": True,
             "live_trading": False,
         },
