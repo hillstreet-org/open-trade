@@ -61,10 +61,48 @@ class UserOut(ORMModel):
     role: str
     is_active: bool
     created_at: datetime
+    avatar_url: str | None = None
 
 
 class UserWithPermissions(UserOut):
     permissions: list[str] = Field(default_factory=list)
+
+
+class ProfileUpdate(BaseModel):
+    """Self-service profile edit. Every field is optional; omitted means keep."""
+
+    display_name: str | None = Field(default=None, min_length=1, max_length=120)
+    email: EmailStr | None = None
+    avatar_url: str | None = Field(default=None, max_length=400_000)
+
+    @field_validator("avatar_url")
+    @classmethod
+    def _avatar_shape(cls, v: str | None) -> str | None:
+        if v is None or v == "":
+            return None
+        if v.startswith("data:image/"):
+            # Inline avatars are capped so a request body cannot be used as
+            # unbounded storage. 400 KB of base64 is roughly a 300 KB image.
+            if len(v) > 400_000:
+                raise ValueError("avatar image is too large (max ~300 KB)")
+            return v
+        if not v.startswith("https://"):
+            raise ValueError("avatar_url must be an https URL or a data:image URI")
+        return v
+
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=12, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def _not_trivial(cls, v: str) -> str:
+        if v.strip() != v:
+            raise ValueError("password must not start or end with whitespace")
+        if v.lower() in {"password1234", "123456789012", "qwertyuiop12"}:
+            raise ValueError("password is too common")
+        return v
 
 
 # -- market -----------------------------------------------------------------

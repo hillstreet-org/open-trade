@@ -83,6 +83,11 @@ class User(Base, TimestampMixin):
     email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     oauth_linked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
+    # -- profile -----------------------------------------------------------
+    # An https URL or a small ``data:image/...`` URI. Nullable: an account with
+    # no avatar falls back to initials in the UI.
+    avatar_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+
     accounts: Mapped[list["TradingAccount"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
