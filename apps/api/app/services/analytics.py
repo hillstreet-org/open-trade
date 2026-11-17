@@ -23,19 +23,15 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
-from typing import Any, Iterable, Sequence
+from typing import Any, Sequence
 
 from sqlalchemy.orm import Session
 
 from ..models_analytics import (
     BotPerformanceHistory,
-    EarnRewardHistory,
     ExternalAccountSnapshot,
-    ExternalTransactionHistory,
-    FeeHistory,
     MarginLiabilitySnapshot,
     PerformanceSnapshot,
-    ReconciliationResult,
 )
 from . import analytics_repo as repo
 

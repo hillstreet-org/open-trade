@@ -49,7 +49,6 @@ from sqlalchemy import select
 from ..db import SessionLocal
 from ..config import settings
 from ..models import User
-from . import analytics_repo as repo
 from . import ingestion
 
 logger = logging.getLogger(__name__)

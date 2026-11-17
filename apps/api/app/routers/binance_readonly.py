@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -34,7 +33,7 @@ from open_trade_market_data import (
 from ..db import get_db
 from ..models_analytics import MarketCandle
 from ..security import require_permission
-from ..services import analytics, analytics_agents, analytics_repo as repo, ingestion
+from ..services import analytics, analytics_agents, analytics_repo as repo
 
 logger = logging.getLogger(__name__)
 
