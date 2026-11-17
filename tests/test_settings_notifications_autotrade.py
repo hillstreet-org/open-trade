@@ -692,3 +692,43 @@ def test_proposal_requires_action_and_confidence():
     src = inspect.getsource(auto_trade.run_cycle_for_user)
     assert "action=action" in src
     assert "confidence=" in src
+
+
+# --- the float/Decimal boundary ---------------------------------------------
+# Production evidence: every automated cycle died with
+#   TypeError: unsupported operand type(s) for +: 'decimal.Decimal' and 'float'
+# because Candle.close is a float and the signal maths is Decimal. Six events
+# exhausted their retries and went 'dead'. These tests pin the boundary.
+
+
+def test_signal_maths_rejects_float_closes():
+    """The signal function is Decimal-only; a float must not silently pass."""
+    from app.services.auto_trade import buy_low_sell_high_signal
+
+    with pytest.raises(TypeError):
+        buy_low_sell_high_signal([1.0, 2.0, 3.0, 4.0, 5.0], band_pct=Decimal("1.0"))
+
+
+def test_signal_maths_accepts_decimal_closes():
+    from app.services.auto_trade import buy_low_sell_high_signal
+
+    closes = [Decimal(str(x)) for x in (100, 100, 100, 100, 90)]
+    action, deviation, mean = buy_low_sell_high_signal(closes, band_pct=Decimal("1.0"))
+    assert action == "buy"
+    assert deviation < 0
+    assert mean == Decimal("98")
+
+
+def test_cycle_converts_candle_floats_before_the_signal():
+    """The cycle must convert at the boundary, so a float feed still works.
+
+    This is the regression: the source of the closes is a float, and the fix is
+    the conversion in run_cycle_for_user, not a change to the signal maths.
+    """
+    import inspect
+
+    from app.services import auto_trade
+
+    src = inspect.getsource(auto_trade.run_cycle_for_user)
+    assert "Decimal(str(c.close))" in src, "candle closes must be converted to Decimal"
+    assert "Decimal(str(await market.get_price(symbol)))" in src, "price must be converted to Decimal"
