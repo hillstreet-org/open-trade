@@ -72,6 +72,15 @@ class Settings(BaseSettings):
     scheduler_snapshot_interval_seconds: int = 300
     scheduler_risk_interval_seconds: int = 60
 
+    # -- read-only analytics jobs ------------------------------------------
+    # Separate switch from ``scheduler_enabled``: the ingestion/analytics jobs
+    # must be independently disableable (tests, a read-only replica, a
+    # maintenance window) without touching the trading scheduler.
+    analytics_jobs_enabled: bool = True
+    analytics_jobs_tick_seconds: int = 15
+    analytics_jobs_symbols: str = "BTCUSDT,ETHUSDT,BNBUSDT,SOLUSDT,XRPUSDT"
+    analytics_jobs_intervals: str = "1m,1h,1d"
+
     # -- agent -------------------------------------------------------------
     agent_max_concurrent_runs: int = 2
     agent_event_retention_days: int = 30
