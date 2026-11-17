@@ -619,3 +619,28 @@ def test_lint_covers_github_scripts():
     ci = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "ci.yml").read_text()
     lint_line = next(line for line in ci.splitlines() if "ruff check" in line)
     assert ".github/scripts" in lint_line
+
+
+def test_scheduler_market_view_matches_what_the_cycle_calls():
+    """The scheduler adapter must expose the methods the cycle actually calls.
+
+    Regression: ``_SchedulerMarketView`` implemented ``price``/``closes`` while
+    ``run_cycle_for_user`` calls ``get_price``/``get_candles``. Every scheduled
+    cycle therefore raised ``AttributeError``, was swallowed per-symbol, and the
+    automated strategy never evaluated a single symbol -- the loop reported
+    "enabled" while placing nothing.
+    """
+    import inspect
+
+    from app.scheduler import _SchedulerMarketView
+    from app.services import auto_trade
+
+    view = _SchedulerMarketView()
+    for name in ("get_price", "get_candles"):
+        assert hasattr(view, name), f"_SchedulerMarketView is missing {name}()"
+        assert inspect.iscoroutinefunction(getattr(view, name))
+
+    # And the cycle must actually use those names.
+    src = inspect.getsource(auto_trade.run_cycle_for_user)
+    assert "market.get_candles(" in src
+    assert "market.get_price(" in src
