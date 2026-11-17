@@ -20,6 +20,7 @@ from .routers import (
     analytics,
     auth,
     binance_earn,
+    binance_readonly,
     health,
     integrations,
     invites,
@@ -34,6 +35,7 @@ from .routers import (
 )
 from .scheduler import scheduler
 from .services import shutdown_services, startup_services
+from .services.analytics_jobs import runner as analytics_job_runner
 
 logging.basicConfig(
     level=getattr(logging, settings.log_level.upper(), logging.INFO),
@@ -57,9 +59,13 @@ async def lifespan(app: FastAPI):
     init_sentry()
     await startup_services()
     await scheduler.start()
+    # Read-only ingestion/analytics jobs run on their own loop so a failure here
+    # can never affect the trading scheduler, and vice versa.
+    await analytics_job_runner.start()
     try:
         yield
     finally:
+        await analytics_job_runner.stop()
         await scheduler.stop()
         await shutdown_services()
         logger.info("shutdown complete")
@@ -144,6 +150,7 @@ for router in (
     risk.router,
     analytics.router,
     binance_earn.router,
+    binance_readonly.router,
     ai_providers.router,
     notifications.router,
     integrations.router,

@@ -23,25 +23,55 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
+    """Additive and idempotent.
+
+    Idempotent because production had part of this schema applied out-of-band by
+    the platform while the revision was never stamped, so a plain re-run would
+    fail on the first already-present column. Every guard below is a no-op on a
+    fresh database, so behaviour there is identical to the original revision.
+    """
+
+    def _insp():
+        return sa.inspect(op.get_bind())
+
+    def _has_table(name: str) -> bool:
+        return name in _insp().get_table_names()
+
+    def _has_column(table: str, col: str) -> bool:
+        if not _has_table(table):
+            return False
+        return col in {c["name"] for c in _insp().get_columns(table)}
+
+    def _has_index(table: str, name: str) -> bool:
+        if not _has_table(table):
+            return False
+        return name in {i["name"] for i in _insp().get_indexes(table)}
+
+    def _create_table(name, *args, **kwargs):
+        if not _has_table(name):
+            op.create_table(name, *args, **kwargs)
+
+    def _create_index(name, table, cols):
+        if not _has_index(table, name):
+            op.create_index(name, table, cols)
+
     # -- users: MFA + OAuth flags -----------------------------------------
-    with op.batch_alter_table("users", schema=None) as batch_op:
-        batch_op.add_column(sa.Column("totp_secret_ref", sa.String(length=120), nullable=True))
-        batch_op.add_column(sa.Column("totp_secret_ciphertext", sa.Text(), nullable=True))
-        batch_op.add_column(
-            sa.Column("totp_enrolled_at", sa.DateTime(timezone=True), nullable=True)
-        )
-        batch_op.add_column(
-            sa.Column("mfa_required", sa.Boolean(), nullable=False, server_default=sa.false())
-        )
-        batch_op.add_column(
-            sa.Column("email_verified_at", sa.DateTime(timezone=True), nullable=True)
-        )
-        batch_op.add_column(
-            sa.Column("oauth_linked", sa.Boolean(), nullable=False, server_default=sa.false())
-        )
+    _user_cols = [
+        sa.Column("totp_secret_ref", sa.String(length=120), nullable=True),
+        sa.Column("totp_secret_ciphertext", sa.Text(), nullable=True),
+        sa.Column("totp_enrolled_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("mfa_required", sa.Boolean(), nullable=False, server_default=sa.false()),
+        sa.Column("email_verified_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("oauth_linked", sa.Boolean(), nullable=False, server_default=sa.false()),
+    ]
+    _missing = [c for c in _user_cols if not _has_column("users", c.name)]
+    if _missing:
+        with op.batch_alter_table("users", schema=None) as batch_op:
+            for _c in _missing:
+                batch_op.add_column(_c)
 
     # -- recovery codes ----------------------------------------------------
-    op.create_table(
+    _create_table(
         "user_recovery_codes",
         sa.Column("id", sa.String(length=40), nullable=False),
         sa.Column("user_id", sa.String(length=40), nullable=False),
@@ -51,12 +81,12 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index("ix_user_recovery_codes_user_id", "user_recovery_codes", ["user_id"])
-    op.create_index("ix_user_recovery_codes_code_hash", "user_recovery_codes", ["code_hash"])
-    op.create_index("ix_recovery_user_used", "user_recovery_codes", ["user_id", "used_at"])
+    _create_index("ix_user_recovery_codes_user_id", "user_recovery_codes", ["user_id"])
+    _create_index("ix_user_recovery_codes_code_hash", "user_recovery_codes", ["code_hash"])
+    _create_index("ix_recovery_user_used", "user_recovery_codes", ["user_id", "used_at"])
 
     # -- invites -----------------------------------------------------------
-    op.create_table(
+    _create_table(
         "user_invites",
         sa.Column("id", sa.String(length=40), nullable=False),
         sa.Column("user_id", sa.String(length=40), nullable=True),
@@ -71,13 +101,13 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("token_hash"),
     )
-    op.create_index("ix_user_invites_user_id", "user_invites", ["user_id"])
-    op.create_index("ix_user_invites_email", "user_invites", ["email"])
-    op.create_index("ix_user_invites_token_hash", "user_invites", ["token_hash"])
-    op.create_index("ix_invites_email_purpose", "user_invites", ["email", "purpose"])
+    _create_index("ix_user_invites_user_id", "user_invites", ["user_id"])
+    _create_index("ix_user_invites_email", "user_invites", ["email"])
+    _create_index("ix_user_invites_token_hash", "user_invites", ["token_hash"])
+    _create_index("ix_invites_email_purpose", "user_invites", ["email", "purpose"])
 
     # -- oauth identities --------------------------------------------------
-    op.create_table(
+    _create_table(
         "user_oauth_identities",
         sa.Column("id", sa.String(length=40), nullable=False),
         sa.Column("user_id", sa.String(length=40), nullable=False),
@@ -94,11 +124,11 @@ def upgrade() -> None:
             "provider", "provider_account_id", name="uq_oauth_provider_account"
         ),
     )
-    op.create_index("ix_user_oauth_identities_user_id", "user_oauth_identities", ["user_id"])
-    op.create_index("ix_user_oauth_identities_provider", "user_oauth_identities", ["provider"])
+    _create_index("ix_user_oauth_identities_user_id", "user_oauth_identities", ["user_id"])
+    _create_index("ix_user_oauth_identities_provider", "user_oauth_identities", ["provider"])
 
     # -- pending PKCE authorization requests -------------------------------
-    op.create_table(
+    _create_table(
         "oauth_authorization_requests",
         sa.Column("id", sa.String(length=40), nullable=False),
         sa.Column("state", sa.String(length=128), nullable=False),
@@ -112,12 +142,12 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("state"),
     )
-    op.create_index(
+    _create_index(
         "ix_oauth_authorization_requests_state", "oauth_authorization_requests", ["state"]
     )
 
     # -- ai providers ------------------------------------------------------
-    op.create_table(
+    _create_table(
         "ai_providers",
         sa.Column("id", sa.String(length=64), nullable=False),
         sa.Column("user_id", sa.String(length=40), nullable=False),
@@ -143,11 +173,11 @@ def upgrade() -> None:
             "user_id", "provider", "display_name", name="uq_provider_user_name"
         ),
     )
-    op.create_index("ix_ai_providers_user_id", "ai_providers", ["user_id"])
-    op.create_index("ix_ai_providers_provider", "ai_providers", ["provider"])
+    _create_index("ix_ai_providers_user_id", "ai_providers", ["user_id"])
+    _create_index("ix_ai_providers_provider", "ai_providers", ["provider"])
 
     # -- read-only earn analytics -----------------------------------------
-    op.create_table(
+    _create_table(
         "earn_snapshots",
         sa.Column("id", sa.String(length=40), nullable=False),
         sa.Column("user_id", sa.String(length=40), nullable=False),
@@ -162,11 +192,11 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index("ix_earn_snapshots_user_id", "earn_snapshots", ["user_id"])
-    op.create_index("ix_earn_snapshots_asset", "earn_snapshots", ["asset"])
-    op.create_index("ix_earn_user_time", "earn_snapshots", ["user_id", "as_of"])
+    _create_index("ix_earn_snapshots_user_id", "earn_snapshots", ["user_id"])
+    _create_index("ix_earn_snapshots_asset", "earn_snapshots", ["asset"])
+    _create_index("ix_earn_user_time", "earn_snapshots", ["user_id", "as_of"])
 
-    op.create_table(
+    _create_table(
         "auto_invest_plans",
         sa.Column("id", sa.String(length=40), nullable=False),
         sa.Column("user_id", sa.String(length=40), nullable=False),
@@ -181,10 +211,10 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index("ix_auto_invest_plans_user_id", "auto_invest_plans", ["user_id"])
-    op.create_index("ix_autoinvest_user_created", "auto_invest_plans", ["user_id", "created_at"])
+    _create_index("ix_auto_invest_plans_user_id", "auto_invest_plans", ["user_id"])
+    _create_index("ix_autoinvest_user_created", "auto_invest_plans", ["user_id", "created_at"])
 
-    op.create_table(
+    _create_table(
         "auto_invest_executions",
         sa.Column("id", sa.String(length=40), nullable=False),
         sa.Column("user_id", sa.String(length=40), nullable=False),
@@ -199,30 +229,51 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index("ix_auto_invest_executions_user_id", "auto_invest_executions", ["user_id"])
-    op.create_index(
+    _create_index("ix_auto_invest_executions_user_id", "auto_invest_executions", ["user_id"])
+    _create_index(
         "ix_auto_invest_executions_plan_external_id",
         "auto_invest_executions",
         ["plan_external_id"],
     )
-    op.create_index(
+    _create_index(
         "ix_autoinvest_exec_user_time", "auto_invest_executions", ["user_id", "executed_at"]
     )
 
 
 def downgrade() -> None:
-    op.drop_table("auto_invest_executions")
-    op.drop_table("auto_invest_plans")
-    op.drop_table("earn_snapshots")
-    op.drop_table("ai_providers")
-    op.drop_table("oauth_authorization_requests")
-    op.drop_table("user_oauth_identities")
-    op.drop_table("user_invites")
-    op.drop_table("user_recovery_codes")
-    with op.batch_alter_table("users", schema=None) as batch_op:
-        batch_op.drop_column("oauth_linked")
-        batch_op.drop_column("email_verified_at")
-        batch_op.drop_column("mfa_required")
-        batch_op.drop_column("totp_enrolled_at")
-        batch_op.drop_column("totp_secret_ciphertext")
-        batch_op.drop_column("totp_secret_ref")
+    def _has_table(name: str) -> bool:
+        return name in sa.inspect(op.get_bind()).get_table_names()
+
+    def _has_column(table: str, col: str) -> bool:
+        if not _has_table(table):
+            return False
+        return col in {c["name"] for c in sa.inspect(op.get_bind()).get_columns(table)}
+
+    for _t in (
+        "auto_invest_executions",
+        "auto_invest_plans",
+        "earn_snapshots",
+        "ai_providers",
+        "oauth_authorization_requests",
+        "user_oauth_identities",
+        "user_invites",
+        "user_recovery_codes",
+    ):
+        if _has_table(_t):
+            op.drop_table(_t)
+    _drop = [
+        c
+        for c in (
+            "oauth_linked",
+            "email_verified_at",
+            "mfa_required",
+            "totp_enrolled_at",
+            "totp_secret_ciphertext",
+            "totp_secret_ref",
+        )
+        if _has_column("users", c)
+    ]
+    if _drop:
+        with op.batch_alter_table("users", schema=None) as batch_op:
+            for _c in _drop:
+                batch_op.drop_column(_c)

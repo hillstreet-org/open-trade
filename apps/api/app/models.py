@@ -730,3 +730,8 @@ class MarketDataQuality(Base):
 # ORM/migration drift test both read that metadata, and a table that exists in
 # a migration but not in the metadata is real drift.
 from . import models_agent as _models_agent  # noqa: E402,F401
+
+# The read-only Binance / analytics tables live in ``models_analytics`` for the
+# same reason: importable on their own, registered here so Alembic and the drift
+# test see one coherent metadata.
+from . import models_analytics as _models_analytics  # noqa: E402,F401

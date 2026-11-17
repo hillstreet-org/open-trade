@@ -36,6 +36,27 @@ import type {
   Trade,
   User,
 } from "./types";
+import type {
+  AnalyticsAgentRun,
+  AnalyticsAgentsResponse,
+  BinanceStatus,
+  BotReport,
+  CandlesResponse,
+  CoverageResponse,
+  EarningsReport,
+  FreshnessResponse,
+  IntegrationAudit,
+  IntegrationCapabilities,
+  MarginReport,
+  MarketDataHealth,
+  MarketPricesResponse,
+  PortfolioHistory,
+  PortfolioReport,
+  ReconciliationHistory,
+  ReconciliationReport,
+  SyncErrorsResponse,
+  SyncJobsResponse,
+} from "./types-readonly";
 
 const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1";
 const TOKEN_KEY = "open_trade_token";
@@ -252,4 +273,34 @@ export const api = {
   // -- Binance Earn (read-only) -------------------------------------------
   earnAnalytics: () => get<EarnAnalytics>("/binance-earn/analytics"),
   earnCapabilities: () => get<Record<string, unknown>>("/binance-earn/capabilities"),
+
+  // -- read-only Binance integration & analytics ---------------------------
+  marketDataHealth: () => get<MarketDataHealth>("/market-data/health"),
+  marketDataPrices: (symbols: string) =>
+    get<MarketPricesResponse>(`/market-data/prices?symbols=${encodeURIComponent(symbols)}`),
+  marketDataCandles: (symbol: string, interval: string, limit = 200) =>
+    get<CandlesResponse>(
+      `/market-data/candles?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&limit=${limit}`,
+    ),
+  marketDataCoverage: () => get<CoverageResponse>("/market-data/coverage"),
+  marketDataFreshness: (symbols: string, intervals: string) =>
+    get<FreshnessResponse>(
+      `/market-data/freshness?symbols=${encodeURIComponent(symbols)}&intervals=${encodeURIComponent(intervals)}`,
+    ),
+  binanceStatus: () => get<BinanceStatus>("/binance/status"),
+  binanceSyncJobs: (limit = 50) => get<SyncJobsResponse>(`/binance/sync-jobs?limit=${limit}`),
+  binanceErrors: (limit = 100) => get<SyncErrorsResponse>(`/binance/errors?limit=${limit}`),
+  portfolioReport: (days = 90) => get<PortfolioReport>(`/analytics/portfolio?days=${days}`),
+  portfolioHistory: (days = 90) => get<PortfolioHistory>(`/analytics/portfolio/history?days=${days}`),
+  earningsReport: (days = 365) => get<EarningsReport>(`/analytics/earnings?days=${days}`),
+  botReport: (days = 90) => get<BotReport>(`/analytics/bots?days=${days}`),
+  marginReport: (days = 90) => get<MarginReport>(`/analytics/margin?days=${days}`),
+  reconciliation: (days = 30) => get<ReconciliationReport>(`/analytics/reconciliation?days=${days}`),
+  reconciliationHistory: (limit = 50) =>
+    get<ReconciliationHistory>(`/analytics/reconciliation/history?limit=${limit}`),
+  analyticsAgents: () => get<AnalyticsAgentsResponse>("/analytics/agents"),
+  analyticsAgentRun: (name: string) =>
+    get<AnalyticsAgentRun>(`/analytics/agents/${encodeURIComponent(name)}`),
+  integrationAudit: (limit = 200) => get<IntegrationAudit>(`/audit/integration?limit=${limit}`),
+  integrationCapabilities: () => get<IntegrationCapabilities>("/audit/capabilities"),
 };
