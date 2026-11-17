@@ -11,9 +11,16 @@ these were an inconsistency rather than a deliberate design — a query running
 as the ``authenticated`` role could read another tenant's rows.
 
 This migration is additive and non-destructive: it enables RLS, forces it, and
-adds the same four ``*_own`` policies the rest of the schema uses
-(``user_id = open_trade.current_user_id() OR open_trade.is_admin()``). No table
-is dropped, no row is touched, no column changes.
+adds the same four ``*_own`` policies the rest of the schema uses. No table is
+dropped, no row is touched, no column changes.
+
+It follows the guard established by ``c9d52f7e4a18``: the policies depend on
+``open_trade.current_user_id()`` and ``open_trade.is_admin()``, which are built
+on ``auth.jwt()`` — a function the InsForge platform provides, not this
+migration chain. On a database without it (a bare SQLite test instance, or a
+plain Postgres built from this chain alone) the policies cannot be created, so
+the whole block is skipped rather than failing the migration. Production always
+has the schema, so the policies are always installed there.
 
 ``oauth_authorization_requests`` is deliberately left alone: it is keyed by
 ``state`` and ``link_user_id``, is consumed by the unauthenticated OAuth
@@ -26,6 +33,7 @@ from __future__ import annotations
 
 from typing import Union
 
+import sqlalchemy as sa
 from alembic import op
 
 revision: str = "e2b8c4d1f607"
@@ -53,7 +61,31 @@ OWNER_PREDICATE = (
 )
 
 
+def _rls_supported() -> bool:
+    """True only where the InsForge auth helpers exist.
+
+    The policies call ``open_trade.current_user_id()`` and
+    ``open_trade.is_admin()``, which are built on ``auth.jwt()`` — a function
+    the InsForge platform supplies, not this migration chain. On a database
+    without it (a bare SQLite test instance, or a plain Postgres built from
+    this chain alone) the policies cannot be created, so the block is skipped
+    rather than failing the migration. Production always has the schema, so
+    the policies are always installed there.
+
+    ``to_regprocedure`` is Postgres-only, which also rules out SQLite.
+    """
+    bind = op.get_bind()
+    if bind.dialect.name != "postgresql":
+        return False
+    return bool(
+        bind.execute(sa.text("SELECT to_regprocedure('auth.jwt()') IS NOT NULL")).scalar()
+    )
+
+
 def upgrade() -> None:
+    if not _rls_supported():
+        return
+
     for table in TENANT_TABLES:
         op.execute(f"ALTER TABLE {SCHEMA}.{table} ENABLE ROW LEVEL SECURITY")
         op.execute(f"ALTER TABLE {SCHEMA}.{table} FORCE ROW LEVEL SECURITY")
@@ -82,6 +114,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    if not _rls_supported():
+        return
+
     for table in TENANT_TABLES:
         for suffix in ("select", "insert", "update", "delete"):
             op.execute(
