@@ -309,6 +309,52 @@ export interface Setting {
   value: unknown;
 }
 
+/** Field metadata served by `/settings/fields`, so the UI cannot drift from
+ *  the bounds the API actually validates against. */
+export interface SettingField {
+  key: string;
+  label: string;
+  kind: "text" | "number" | "int";
+  default: unknown;
+  minimum: number | null;
+  maximum: number | null;
+  unit: string;
+  help: string;
+}
+
+/** Automated paper trading. `live_trading` is always false — the API states it
+ *  in the payload so the UI never has to infer it. */
+export interface SessionInfo {
+  id: string;
+  created_at: string | null;
+  expires_at: string;
+  active: boolean;
+}
+
+export interface AutoTradeStatus {
+  enabled: boolean;
+  interval_seconds: number;
+  symbols: string[];
+  last_event_status: string | null;
+  last_event_at: string | null;
+  simulated: boolean;
+  live_trading: boolean;
+}
+
+export interface AutoTradeResult {
+  user_id: string;
+  account_id: string;
+  ran: boolean;
+  reason: string;
+  proposals: number;
+  executed: number;
+  skipped: number;
+  errors: string[];
+  order_ids: string[];
+  simulated: boolean;
+  live_trading: boolean;
+}
+
 export interface Health {
   status: string;
   version: string;

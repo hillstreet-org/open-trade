@@ -154,7 +154,7 @@ function LoginInner() {
     try {
       const res = await api.mfaVerify(mfaToken, mfaCode.trim());
       setTokens(res.access_token, res.refresh_token);
-      router.replace(enrollmentRequired ? "/settings/security" : "/market");
+      router.replace(enrollmentRequired ? "/settings/profile" : "/market");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Invalid code");
     } finally {

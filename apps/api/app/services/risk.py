@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..models import EquitySnapshot, Position, RiskEvent
+from .settings_service import SimParams
 
 logger = logging.getLogger(__name__)
 
@@ -50,15 +51,50 @@ class RiskEngine:
     def __init__(
         self,
         *,
-        max_position_pct: float | None = None,
-        max_daily_loss_pct: float | None = None,
-        max_drawdown_pct: float | None = None,
+        max_position_pct: float | Decimal | None = None,
+        max_daily_loss_pct: float | Decimal | None = None,
+        max_drawdown_pct: float | Decimal | None = None,
         max_open_positions: int | None = None,
     ) -> None:
-        self.max_position_pct = D(str(max_position_pct or settings.risk_max_position_pct))
-        self.max_daily_loss_pct = D(str(max_daily_loss_pct or settings.risk_max_daily_loss_pct))
-        self.max_drawdown_pct = D(str(max_drawdown_pct or settings.risk_max_drawdown_pct))
-        self.max_open_positions = max_open_positions or settings.risk_max_open_positions
+        # ``is None`` rather than ``or``: a limit of 0 is a legitimate value
+        # ("no position allowed") and must not silently fall back to the
+        # deployment default.
+        self.max_position_pct = D(
+            str(max_position_pct if max_position_pct is not None else settings.risk_max_position_pct)
+        )
+        self.max_daily_loss_pct = D(
+            str(
+                max_daily_loss_pct
+                if max_daily_loss_pct is not None
+                else settings.risk_max_daily_loss_pct
+            )
+        )
+        self.max_drawdown_pct = D(
+            str(
+                max_drawdown_pct
+                if max_drawdown_pct is not None
+                else settings.risk_max_drawdown_pct
+            )
+        )
+        self.max_open_positions = (
+            max_open_positions
+            if max_open_positions is not None
+            else settings.risk_max_open_positions
+        )
+
+    @classmethod
+    def from_params(cls, params: SimParams) -> RiskEngine:
+        """Build the gate from the user's saved Settings page values.
+
+        This is the link that makes the Settings page real: the same numbers a
+        user saves are the ones that reject an oversized simulated order.
+        """
+        return cls(
+            max_position_pct=params.max_position_pct,
+            max_daily_loss_pct=params.max_daily_loss_pct,
+            max_drawdown_pct=params.max_drawdown_pct,
+            max_open_positions=params.max_open_positions,
+        )
 
     def evaluate(
         self,

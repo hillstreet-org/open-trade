@@ -8,6 +8,8 @@ import type {
   AIProviderCatalogEntry,
   AIProviderTestResult,
   Analytics,
+  AutoTradeResult,
+  AutoTradeStatus,
   Backtest,
   Candle,
   CostPreview,
@@ -31,6 +33,8 @@ import type {
   RiskEvent,
   RiskSummary,
   Setting,
+  SettingField,
+  SessionInfo,
   Strategy,
   TokenResponse,
   Trade,
@@ -205,6 +209,7 @@ export const api = {
   // notifications
   notifications: (unreadOnly = false) =>
     get<Notification[]>(`/notifications?unread_only=${unreadOnly}`),
+  unreadCount: () => get<{ unread: number }>("/notifications/unread-count"),
   markRead: (id: string) => post<Notification>(`/notifications/${id}/read`),
   markAllRead: () => post<void>("/notifications/read-all"),
 
@@ -217,9 +222,17 @@ export const api = {
     patch<Integration>(`/integrations/${id}`, body),
   disconnectIntegration: (id: string) => del<void>(`/integrations/${id}`),
 
+  sessions: () => get<SessionInfo[]>("/profile/sessions"),
+  revokeAllSessions: () => post<{ revoked: number }>("/profile/sessions/revoke-all"),
+
   // settings
   settings: () => get<Setting[]>("/settings"),
+  settingFields: () => get<SettingField[]>("/settings/fields"),
   saveSetting: (key: string, value: unknown) => put<Setting>("/settings", { key, value }),
+
+  // automated paper trading (simulated orders only)
+  autoTradeStatus: () => get<AutoTradeStatus>("/agent/auto-trade"),
+  autoTradeRun: () => post<AutoTradeResult>("/agent/auto-trade/run"),
 
   // health
   health: () => get<Health>("/health"),

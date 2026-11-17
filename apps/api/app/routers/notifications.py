@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
@@ -28,6 +28,23 @@ def list_notifications(
         stmt = stmt.where(Notification.read_at.is_(None))
     rows = db.scalars(stmt.order_by(Notification.created_at.desc()).limit(limit))
     return [NotificationOut.model_validate(r) for r in rows]
+
+
+@router.get("/unread-count")
+def unread_count(
+    user=Depends(require_permission("notifications:read")), db: Session = Depends(get_db)
+) -> dict:
+    """Cheap badge count for the top-bar bell.
+
+    A dedicated endpoint rather than filtering the list client-side: the bell
+    polls this, and it must stay one indexed COUNT even with a long history.
+    """
+    total = db.scalar(
+        select(func.count(Notification.id)).where(
+            Notification.user_id == user.id, Notification.read_at.is_(None)
+        )
+    )
+    return {"unread": int(total or 0)}
 
 
 @router.post("/{notification_id}/read", response_model=NotificationOut)

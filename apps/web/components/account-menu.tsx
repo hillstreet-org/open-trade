@@ -64,9 +64,11 @@ export function Avatar({
 export function AccountMenu({
   user,
   placement = "up",
+  collapsed = false,
 }: {
   user: User | null;
   placement?: "up" | "down";
+  collapsed?: boolean;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -90,7 +92,6 @@ export function AccountMenu({
 
   const items = [
     { href: "/settings/profile", label: "Profile & password", icon: UserRound },
-    { href: "/settings/security", label: "Two-factor & sessions", icon: ShieldCheck },
     { href: "/settings/ai-providers", label: "AI providers", icon: KeyRound },
     { href: "/settings", label: "Workspace settings", icon: Settings },
   ];
@@ -102,20 +103,30 @@ export function AccountMenu({
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="flex w-full items-center gap-2 rounded-lg px-1 py-1 text-left transition hover:bg-ink-800"
+        className={cn(
+          "flex w-full items-center gap-2 rounded-lg px-1 py-1 text-left transition hover:bg-ink-800",
+          collapsed && "justify-center px-0",
+        )}
       >
         <Avatar user={user} size={28} />
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-xs font-medium text-slate-300">
-            {user?.display_name || user?.email}
-          </span>
-          <span className="block truncate text-2xs uppercase tracking-wide text-slate-600">
-            {user?.role}
-          </span>
-        </span>
-        <ChevronDown
-          className={cn("h-3.5 w-3.5 shrink-0 text-slate-500 transition", open && "rotate-180")}
-        />
+        {!collapsed && (
+          <>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-xs font-medium text-slate-300">
+                {user?.display_name || user?.email}
+              </span>
+              <span className="block truncate text-2xs uppercase tracking-wide text-slate-600">
+                {user?.role}
+              </span>
+            </span>
+            <ChevronDown
+              className={cn(
+                "h-3.5 w-3.5 shrink-0 text-slate-500 transition",
+                open && "rotate-180",
+              )}
+            />
+          </>
+        )}
       </button>
 
       {open && (

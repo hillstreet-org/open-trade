@@ -71,6 +71,11 @@ class Settings(BaseSettings):
     scheduler_tick_seconds: int = 30
     scheduler_snapshot_interval_seconds: int = 300
     scheduler_risk_interval_seconds: int = 60
+    # Automated paper trading. This is a *simulation* loop: it places orders on
+    # the in-memory paper book only. There is no live-trading switch anywhere in
+    # this codebase, and no setting can create one.
+    auto_trade_enabled: bool = True
+    auto_trade_default_interval_seconds: int = 900
 
     # -- read-only analytics jobs ------------------------------------------
     # Separate switch from ``scheduler_enabled``: the ingestion/analytics jobs

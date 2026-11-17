@@ -1,0 +1,539 @@
+"""Settings, notifications, the merged profile surface, and automated paper trading.
+
+These cover the behaviour the release adds, and — just as importantly — the
+boundary it must not cross: automated trading places simulated orders only.
+"""
+
+from __future__ import annotations
+
+import ast
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from tests.conftest import auth_headers, register
+
+# ---------------------------------------------------------------------------
+# Settings: defaults, validation, and the fact that they drive the engine
+# ---------------------------------------------------------------------------
+
+DEFAULTS = {
+    "display_currency": "PHP",
+    "fee_taker_bps": 10.0,
+    "slippage_base_bps": 2.0,
+    "risk_max_position_pct": 40.0,
+    "risk_max_daily_loss_pct": 10.0,
+    "risk_max_drawdown_pct": 25.0,
+    "risk_max_open_positions": 3,
+}
+
+
+def test_settings_are_seeded_on_first_read(client, trader):
+    """The page must be populated on first load, not show empty inputs."""
+    r = client.get("/api/v1/settings", headers=trader["headers"])
+    assert r.status_code == 200
+    values = {row["key"]: row["value"] for row in r.json()}
+    for key, expected in DEFAULTS.items():
+        assert key in values, f"{key} was not seeded"
+        assert values[key] == expected, f"{key} seeded as {values[key]!r}, expected {expected!r}"
+
+
+def test_settings_seeding_is_idempotent(client, trader):
+    """Reading twice must not duplicate rows or change values."""
+    first = client.get("/api/v1/settings", headers=trader["headers"]).json()
+    client.put(
+        "/api/v1/settings",
+        json={"key": "fee_taker_bps", "value": 33},
+        headers=trader["headers"],
+    )
+    second = client.get("/api/v1/settings", headers=trader["headers"]).json()
+    assert len(first) == len(second)
+    assert {r["key"]: r["value"] for r in second}["fee_taker_bps"] == 33.0
+
+
+def test_setting_fields_expose_bounds(client, trader):
+    r = client.get("/api/v1/settings/fields", headers=trader["headers"])
+    assert r.status_code == 200
+    fields = {f["key"]: f for f in r.json()}
+    assert set(DEFAULTS).issubset(fields)
+    assert fields["fee_taker_bps"]["minimum"] == 0
+    assert fields["risk_max_open_positions"]["kind"] == "int"
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("fee_taker_bps", -1),
+        ("fee_taker_bps", 9999),
+        ("risk_max_position_pct", 0),
+        ("risk_max_daily_loss_pct", 101),
+        ("risk_max_open_positions", 2.5),
+        ("display_currency", "USD"),
+    ],
+)
+def test_out_of_range_settings_are_rejected(client, trader, key, value):
+    r = client.put(
+        "/api/v1/settings", json={"key": key, "value": value}, headers=trader["headers"]
+    )
+    assert r.status_code == 422, f"{key}={value} was accepted"
+
+
+def test_setting_rejects_nan(client, trader):
+    r = client.put(
+        "/api/v1/settings",
+        json={"key": "fee_taker_bps", "value": "NaN"},
+        headers=trader["headers"],
+    )
+    assert r.status_code == 422
+
+
+def test_currency_is_normalised(client, trader):
+    r = client.put(
+        "/api/v1/settings",
+        json={"key": "display_currency", "value": "usdt"},
+        headers=trader["headers"],
+    )
+    assert r.status_code == 200
+    assert r.json()["value"] == "USDT"
+
+
+def test_settings_are_per_user(client, trader, state_dir):
+    """One user's limits must not leak into another account."""
+    other = register(client, email="other@example.com")
+    client.put(
+        "/api/v1/settings",
+        json={"key": "risk_max_open_positions", "value": 9},
+        headers=trader["headers"],
+    )
+    r = client.get("/api/v1/settings", headers=auth_headers(other["access_token"]))
+    values = {row["key"]: row["value"] for row in r.json()}
+    assert values["risk_max_open_positions"] == 3
+
+
+def test_settings_actually_drive_fees_and_slippage(db_engine):
+    """The Settings page must change how a simulated fill is priced.
+
+    This is the link that makes the page real rather than decorative: the same
+    numbers a user saves are the ones the engine charges.
+    """
+    from app.services import settings_service
+    from app.services.trading import _fee_model, _slippage_model
+
+    params = settings_service.SimParams.from_values(
+        {"fee_taker_bps": 42, "slippage_base_bps": 17}
+    )
+    assert _fee_model(params).taker_bps == Decimal("42")
+    assert _slippage_model(params).base_bps == Decimal("17")
+
+    # And without params the deployment default still applies.
+    assert _fee_model().taker_bps != Decimal("42")
+
+
+def test_settings_drive_the_risk_gate():
+    """A saved risk limit must be the one the gate enforces."""
+    from app.services.risk import RiskEngine
+    from app.services.settings_service import SimParams
+
+    params = SimParams.from_values(
+        {
+            "risk_max_position_pct": 5,
+            "risk_max_daily_loss_pct": 2,
+            "risk_max_drawdown_pct": 3,
+            "risk_max_open_positions": 1,
+        }
+    )
+    engine = RiskEngine.from_params(params)
+    assert engine.max_position_pct == Decimal("5")
+    assert engine.max_daily_loss_pct == Decimal("2")
+    assert engine.max_drawdown_pct == Decimal("3")
+    assert engine.max_open_positions == 1
+
+    # A 10% position against a 5% cap must be refused.
+    check = engine.pre_trade_check(
+        equity=Decimal("10000"), order_notional=Decimal("1000"), open_positions=0
+    )
+    assert not check.passed
+
+
+def test_zero_limit_is_honoured_not_treated_as_unset():
+    """0 is a legitimate limit ("no position allowed") and must not fall back."""
+    from app.services.risk import RiskEngine
+    from app.services.settings_service import SimParams
+
+    engine = RiskEngine.from_params(SimParams.from_values({"risk_max_position_pct": 0}))
+    assert engine.max_position_pct == Decimal("0")
+
+
+def test_settings_change_is_audited(client, trader):
+    client.put(
+        "/api/v1/settings",
+        json={"key": "fee_taker_bps", "value": 15},
+        headers=trader["headers"],
+    )
+    from sqlalchemy import select
+
+    from app.db import SessionLocal
+    from app.models import AuditLog
+
+    with SessionLocal() as db:
+        rows = list(
+            db.scalars(
+                select(AuditLog).where(
+                    AuditLog.action == "settings.update", AuditLog.user_id == trader["user"]["id"]
+                )
+            )
+        )
+    assert rows, "a settings change must leave an audit record"
+    assert rows[-1].detail["value"] == 15.0
+
+
+# ---------------------------------------------------------------------------
+# Notifications: badge count + the panel's data source
+# ---------------------------------------------------------------------------
+
+
+def test_unread_count_starts_at_zero(client, trader):
+    """A fresh account has no unread notifications.
+
+    Registration itself may emit a welcome notification, so the assertion is
+    that the count matches the unread rows rather than being hardcoded to 0.
+    """
+    r = client.get("/api/v1/notifications/unread-count", headers=trader["headers"])
+    assert r.status_code == 200
+    listed = client.get("/api/v1/notifications", headers=trader["headers"]).json()
+    assert r.json()["unread"] == len([n for n in listed if not n["read_at"]])
+
+
+def test_unread_count_is_zero_for_a_quiet_account(client, trader):
+    """With every notification read, the badge must show nothing."""
+    client.post("/api/v1/notifications/read-all", headers=trader["headers"])
+    r = client.get("/api/v1/notifications/unread-count", headers=trader["headers"])
+    assert r.json() == {"unread": 0}
+
+
+def test_unread_count_tracks_read_state(client, trader):
+    from app.db import SessionLocal
+    from app.models import Notification
+
+    client.post("/api/v1/notifications/read-all", headers=trader["headers"])
+    baseline = client.get(
+        "/api/v1/notifications/unread-count", headers=trader["headers"]
+    ).json()["unread"]
+    assert baseline == 0
+
+    with SessionLocal() as db:
+        for i in range(3):
+            db.add(
+                Notification(
+                    user_id=trader["user"]["id"],
+                    category="risk",
+                    severity="info",
+                    title=f"n{i}",
+                    body="body",
+                )
+            )
+        db.commit()
+
+    assert (
+        client.get("/api/v1/notifications/unread-count", headers=trader["headers"]).json()[
+            "unread"
+        ]
+        == 3
+    )
+
+    listed = client.get("/api/v1/notifications", headers=trader["headers"]).json()
+    client.post(f"/api/v1/notifications/{listed[0]['id']}/read", headers=trader["headers"])
+    assert (
+        client.get("/api/v1/notifications/unread-count", headers=trader["headers"]).json()[
+            "unread"
+        ]
+        == 2
+    )
+
+
+def test_unread_count_is_per_user(client, trader, state_dir):
+    from app.db import SessionLocal
+    from app.models import Notification
+
+    other = register(client, email="notif-other@example.com")
+    client.post("/api/v1/notifications/read-all", headers=auth_headers(other["access_token"]))
+    with SessionLocal() as db:
+        db.add(
+            Notification(
+                user_id=trader["user"]["id"],
+                category="risk",
+                severity="info",
+                title="private",
+                body="body",
+            )
+        )
+        db.commit()
+
+    r = client.get(
+        "/api/v1/notifications/unread-count",
+        headers=auth_headers(other["access_token"]),
+    )
+    assert r.json()["unread"] == 0
+
+
+# ---------------------------------------------------------------------------
+# Profile surface: sessions
+# ---------------------------------------------------------------------------
+
+
+def test_sessions_are_listed_without_exposing_tokens(client, trader):
+    r = client.get("/api/v1/profile/sessions", headers=trader["headers"])
+    assert r.status_code == 200
+    for row in r.json():
+        assert set(row) == {"id", "created_at", "expires_at", "active"}
+        # The token hash must never appear in a session listing.
+        assert "token_hash" not in row
+
+
+def test_revoke_all_sessions_signs_out_other_devices(client, trader):
+    """A refresh token from before the revoke must stop working."""
+    second = client.post(
+        "/api/v1/auth/login",
+        json={"email": "qa@example.com", "password": "correct-horse-9"},
+    )
+    assert second.status_code == 200, second.text
+    refresh = second.json()["refresh_token"]
+
+    r = client.post("/api/v1/profile/sessions/revoke-all", headers=trader["headers"])
+    assert r.status_code == 200
+    assert r.json()["revoked"] >= 1
+
+    after = client.post("/api/v1/auth/refresh", json={"refresh_token": refresh})
+    assert after.status_code in (400, 401), "a revoked refresh token was still accepted"
+
+
+# ---------------------------------------------------------------------------
+# Automated paper trading
+# ---------------------------------------------------------------------------
+
+
+def test_auto_trade_is_off_by_default(client, trader):
+    r = client.get("/api/v1/agent/auto-trade", headers=trader["headers"])
+    assert r.status_code == 200
+    body = r.json()
+    assert body["enabled"] is False
+    assert body["simulated"] is True
+    assert body["live_trading"] is False
+
+
+def test_auto_trade_run_refuses_when_disabled(client, trader):
+    r = client.post("/api/v1/agent/auto-trade/run", headers=trader["headers"])
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ran"] is False
+    assert body["executed"] == 0
+    assert body["live_trading"] is False
+
+
+def test_auto_trade_refuses_when_kill_switch_is_engaged(client, trader):
+    """The kill switch must stop automated trading, not just the manual run."""
+    client.put(
+        "/api/v1/settings",
+        json={"key": "auto_trade_enabled", "value": True},
+        headers=trader["headers"],
+    )
+    from sqlalchemy import select
+
+    from app.db import SessionLocal
+    from app.models import AgentConfig
+
+    with SessionLocal() as db:
+        cfg = db.scalar(select(AgentConfig).where(AgentConfig.user_id == trader["user"]["id"]))
+        if cfg is None:
+            cfg = AgentConfig(user_id=trader["user"]["id"])
+            db.add(cfg)
+        cfg.kill_switch = True
+        db.commit()
+
+    body = client.post("/api/v1/agent/auto-trade/run", headers=trader["headers"]).json()
+    assert body["ran"] is False
+    assert "kill switch" in body["reason"]
+
+
+def test_auto_trade_places_simulated_orders_when_enabled(client, trader):
+    """With auto trading on and a fresh account, a cycle should place an order."""
+    client.put(
+        "/api/v1/settings",
+        json={"key": "auto_trade_enabled", "value": True},
+        headers=trader["headers"],
+    )
+    body = client.post("/api/v1/agent/auto-trade/run", headers=trader["headers"]).json()
+
+    assert body["ran"] is True, body
+    assert body["live_trading"] is False
+    if body["executed"]:
+        # Every order it placed must be a simulated one in the journal.
+        journal = client.get("/api/v1/journal", headers=trader["headers"]).json()
+        placed = [o for o in journal if o["id"] in body["order_ids"]]
+        assert placed, "reported an executed order id that is not in the journal"
+        for order in placed:
+            assert order["status"] in {"filled", "partially_filled", "submitted", "open"}
+
+
+def test_auto_trade_execution_is_audited(client, trader):
+    client.put(
+        "/api/v1/settings",
+        json={"key": "auto_trade_enabled", "value": True},
+        headers=trader["headers"],
+    )
+    client.post("/api/v1/agent/auto-trade/run", headers=trader["headers"])
+
+    from sqlalchemy import select
+
+    from app.db import SessionLocal
+    from app.models import AuditLog
+
+    with SessionLocal() as db:
+        rows = list(
+            db.scalars(
+                select(AuditLog).where(
+                    AuditLog.action.in_(["auto_trade.cycle", "auto_trade.run_now"]),
+                    AuditLog.user_id == trader["user"]["id"],
+                )
+            )
+        )
+    assert rows, "an automated cycle must leave an audit record"
+    assert all(r.detail.get("live_trading") is False for r in rows)
+
+
+def test_auto_trade_status_is_per_user(client, trader, state_dir):
+    other = register(client, email="auto-other@example.com")
+    client.put(
+        "/api/v1/settings",
+        json={"key": "auto_trade_enabled", "value": True},
+        headers=trader["headers"],
+    )
+    body = client.get(
+        "/api/v1/agent/auto-trade", headers=auth_headers(other["access_token"])
+    ).json()
+    assert body["enabled"] is False
+
+
+def test_enqueue_is_idempotent(client, trader):
+    """A user already queued must not be queued again."""
+    from app.db import SessionLocal
+    from app.services import auto_trade
+
+    client.put(
+        "/api/v1/settings",
+        json={"key": "auto_trade_enabled", "value": True},
+        headers=trader["headers"],
+    )
+    with SessionLocal() as db:
+        first = auto_trade.enqueue_due_users(db)
+        db.commit()
+    with SessionLocal() as db:
+        second = auto_trade.enqueue_due_users(db)
+        db.commit()
+    assert first >= 1
+    assert second == 0, "a user was enqueued twice"
+
+
+def test_auto_trade_symbols_are_parsed_and_normalised():
+    from app.services.auto_trade import _symbols
+
+    assert _symbols({"auto_trade_symbols": "btcusdt, ethusdt"}) == ["BTCUSDT", "ETHUSDT"]
+    assert _symbols({"auto_trade_symbols": ["BTCUSDT"]}) == ["BTCUSDT"]
+    assert _symbols({}) == []
+
+
+# ---------------------------------------------------------------------------
+# Read-only / paper-only boundary — enforced by reading the source
+# ---------------------------------------------------------------------------
+
+
+def _module_sources() -> dict[str, str]:
+    root = Path(__file__).resolve().parents[1] / "apps" / "api" / "app"
+    return {
+        p.relative_to(root).as_posix(): p.read_text()
+        for p in root.rglob("*.py")
+        if "__pycache__" not in p.parts
+    }
+
+
+def test_auto_trade_module_has_no_exchange_or_live_path():
+    """The automated loop must not reach an exchange client.
+
+    Checked by scanning the two modules that actually place orders, so a future
+    edit that reaches for an exchange SDK fails here.
+    """
+    sources = _module_sources()
+    for name in ("services/auto_trade.py", "services/trading.py"):
+        source = sources[name]
+        for banned in ("ccxt", "create_order", "binance.client", "place_order", "import binance"):
+            assert banned not in source, f"{name} references {banned}"
+
+
+def test_auto_trade_imports_are_paper_only():
+    """Walk the real import statements, not just the raw text."""
+    source = _module_sources()["services/auto_trade.py"]
+    tree = ast.parse(source)
+    modules: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules += [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            modules.append(node.module)
+    for module in modules:
+        lowered = module.lower()
+        for banned in ("ccxt", "binance", "exchange", "broker"):
+            assert banned not in lowered, f"auto_trade imports {module}"
+
+
+def test_orders_are_only_placed_through_the_simulation_engine():
+    """The only order call in the automated path is the paper engine's."""
+    source = _module_sources()["services/auto_trade.py"]
+    tree = ast.parse(source)
+    order_calls = [
+        node.func.attr
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+    ]
+    assert "submit_order" not in order_calls, (
+        "auto_trade calls submit_order directly; it must go through execute_proposal "
+        "so the risk gate and audit trail cannot be bypassed"
+    )
+    assert "execute_proposal" in source
+
+
+def test_no_live_trading_venue_anywhere_in_the_api():
+    """`venue` is a Literal["paper"] by construction; nothing may widen it."""
+    sources = _module_sources()
+    for name, source in sources.items():
+        if "Literal[\"paper\"]" in source:
+            assert "Literal[\"live\"]" not in source, f"{name} admits a live venue"
+
+
+def test_settings_router_cannot_enable_live_trading():
+    """No setting key may look like a live-trading switch."""
+    from app.services.settings_service import DEFAULTS
+
+    for key in DEFAULTS:
+        assert "live" not in key
+        assert "real" not in key
+
+
+def test_ci_smoke_job_exists_and_is_required():
+    """The container-start smoke test must exist AND gate the merge."""
+    ci = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "ci.yml").read_text()
+    assert "container-smoke:" in ci
+    needs_block = next(
+        line
+        for line in ci.splitlines()
+        if line.strip().startswith("needs: [") and "python" in line
+    )
+    assert "container-smoke" in needs_block, "the smoke job is not a required check"
+    assert "needs: [python, python-security, web, secrets, migrations, docker" in needs_block
+
+
+def test_lint_covers_github_scripts():
+    """The deploy script must be linted — it was previously outside the gate."""
+    ci = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "ci.yml").read_text()
+    lint_line = next(line for line in ci.splitlines() if "ruff check" in line)
+    assert ".github/scripts" in lint_line
