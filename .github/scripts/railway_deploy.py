@@ -112,11 +112,11 @@ def main() -> int:
     for label, service_id, repo in SERVICES:
         digest = digest_for(label)
         if not digest:
-            print(f"[{label}] no digest produced — skipping")
+            print(f"[{label}] no digest produced \u2014 skipping")
             failures.append(f"{label}: no digest")
             continue
 
-        image = f"{repo@}{digest}"
+        image = f"{repo}@{digest}"
         print(f"[{label}] connecting {image}")
         gql(CONNECT, {"serviceId": service_id, "image": image})
 

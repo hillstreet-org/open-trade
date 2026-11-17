@@ -43,7 +43,7 @@ jobs:
           pip install pytest pytest-asyncio httpx ruff
 
       - name: Lint (ruff)
-        run: ruff check apps packages database scripts agents
+        run: ruff check apps packages database scripts agents .github/scripts
 
       - name: Tests
         run: |
