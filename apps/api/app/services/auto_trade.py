@@ -404,6 +404,10 @@ async def run_cycle_for_user(
             "executed": result.executed,
             "skipped": result.skipped,
             "decisions": decisions,
+            # Recorded so a market-data outage is distinguishable from a
+            # genuine "no signal" cycle. Without this, both produce an empty
+            # ``decisions`` list and the failure is invisible in the audit log.
+            "errors": result.errors,
             "simulated": True,
             "live_trading": False,
         },
