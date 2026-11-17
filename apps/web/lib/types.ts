@@ -530,3 +530,138 @@ export interface TokenResponse {
   expires_at: string;
   user: User;
 }
+
+// ---------------------------------------------------------------------------
+// Agent layer (/agent-layer)
+//
+// The professional agent layer: providers, knowledge base, memory, skills,
+// tools and the self-improvement analyzer. Nothing here can place, modify or
+// cancel anything — the API is read/analyse/recommend only.
+// ---------------------------------------------------------------------------
+
+export interface AgentLayerProvider {
+  id: string;
+  provider: string;
+  display_name: string;
+  base_url: string;
+  api_key_secret_ref: string | null;
+  api_key_hint: string | null;
+  model_list: string[];
+  enabled: boolean;
+  is_default: boolean;
+  last_tested_at: string | null;
+  last_test_ok: boolean | null;
+  last_test_error: string | null;
+}
+
+export interface AgentLayerProviderTest {
+  ok: boolean;
+  provider_id: string;
+  models: string[];
+  model_count: number;
+  error: string | null;
+  simulated: boolean;
+}
+
+export interface AgentLayerKnowledge {
+  id: string;
+  slug: string;
+  title: string;
+  kind: string;
+  tags: string[];
+  version: number;
+  enabled: boolean;
+  body_chars: number;
+}
+
+export interface AgentLayerSearchHit {
+  citation: string;
+  title: string;
+  kind: string;
+  score: number;
+  text: string;
+}
+
+export interface AgentLayerSearch {
+  query: string;
+  hits: AgentLayerSearchHit[];
+  simulated: boolean;
+}
+
+export interface AgentLayerMemory {
+  id: string;
+  agent: string;
+  kind: string;
+  text: string;
+  importance: number;
+  confidence: number;
+  support: number;
+  run_id: string | null;
+  tags: string[];
+  created_at: string;
+}
+
+export interface AgentLayerSkill {
+  slug: string;
+  name: string;
+  version: number;
+  description: string;
+  triggers: string[];
+  tags: string[];
+  allowed_tools: string[];
+  agents: string[];
+  enabled: boolean;
+  priority: number;
+}
+
+export interface AgentLayerTool {
+  name: string;
+  description: string;
+  effect: string;
+  required_scopes: string[];
+  enabled: boolean;
+  tags: string[];
+}
+
+export interface AgentLayerInvocation {
+  id: string;
+  tool: string;
+  agent: string | null;
+  run_id: string | null;
+  ok: boolean;
+  refused: boolean;
+  error: string | null;
+  duration_ms: number;
+  created_at: string;
+}
+
+export interface AgentLayerFinding {
+  id: string;
+  agent: string;
+  kind: string;
+  severity: string;
+  title: string;
+  detail: string;
+  proposal: string;
+  status: string;
+  run_ids: string[];
+  created_at: string;
+}
+
+export interface AgentLayerReview {
+  runs_analyzed: number;
+  findings: AgentLayerFinding[];
+  written: number;
+  simulated: boolean;
+}
+
+export interface AgentLayerRuntime {
+  narrator: Record<string, unknown>;
+  providers: Record<string, unknown>;
+  knowledge: Record<string, unknown>;
+  skills: Record<string, unknown>;
+  tools: Record<string, unknown>;
+  memory: Record<string, unknown>;
+  config: Record<string, unknown>;
+  simulated: boolean;
+}

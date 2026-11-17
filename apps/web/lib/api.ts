@@ -3,6 +3,17 @@
 import type {
   AgentConfig,
   AgentEvent,
+  AgentLayerFinding,
+  AgentLayerInvocation,
+  AgentLayerKnowledge,
+  AgentLayerMemory,
+  AgentLayerProvider,
+  AgentLayerProviderTest,
+  AgentLayerReview,
+  AgentLayerRuntime,
+  AgentLayerSearch,
+  AgentLayerSkill,
+  AgentLayerTool,
   AgentRun,
   AIProvider,
   AIProviderCatalogEntry,
@@ -345,4 +356,26 @@ export const api = {
     get<AnalyticsAgentRun>(`/analytics/agents/${encodeURIComponent(name)}`),
   integrationAudit: (limit = 200) => get<IntegrationAudit>(`/audit/integration?limit=${limit}`),
   integrationCapabilities: () => get<IntegrationCapabilities>("/audit/capabilities"),
+
+  // -- agent layer ---------------------------------------------------------
+  // Analyse / classify / notify / recommend only. No endpoint here can place,
+  // modify or cancel anything, and none returns a credential.
+  agentLayerRuntime: () => get<AgentLayerRuntime>("/agent-layer/runtime"),
+  agentLayerProviders: () => get<AgentLayerProvider[]>("/agent-layer/providers"),
+  agentLayerTestProvider: (id: string) =>
+    post<AgentLayerProviderTest>(`/agent-layer/providers/${encodeURIComponent(id)}/test`),
+  agentLayerKnowledge: () => get<AgentLayerKnowledge[]>("/agent-layer/knowledge"),
+  agentLayerSearch: (q: string, limit = 10) =>
+    get<AgentLayerSearch>(
+      `/agent-layer/knowledge/search?q=${encodeURIComponent(q)}&limit=${limit}`,
+    ),
+  agentLayerMemory: (limit = 50) => get<AgentLayerMemory[]>(`/agent-layer/memory?limit=${limit}`),
+  agentLayerSkills: () => get<AgentLayerSkill[]>("/agent-layer/skills"),
+  agentLayerTools: () => get<AgentLayerTool[]>("/agent-layer/tools"),
+  agentLayerInvocations: (limit = 50) =>
+    get<AgentLayerInvocation[]>(`/agent-layer/invocations?limit=${limit}`),
+  agentLayerImprovements: (limit = 50) =>
+    get<AgentLayerFinding[]>(`/agent-layer/improvements?limit=${limit}`),
+  agentLayerReview: (limit = 50) =>
+    post<AgentLayerReview>(`/agent-layer/improvements/review?limit=${limit}`),
 };
