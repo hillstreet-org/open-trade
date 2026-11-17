@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import math
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from .models import Candle, Ticker
 from .normalization import interval_to_ms
