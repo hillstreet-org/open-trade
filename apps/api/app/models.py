@@ -723,3 +723,10 @@ class MarketDataQuality(Base):
     gap_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     issues: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+# The agent-layer tables live in ``models_agent`` (kept separate so the agent
+# layer can be imported without pulling in the whole ORM). Import them here so
+# they register on ``Base.metadata``: Alembic's autogenerate and the
+# ORM/migration drift test both read that metadata, and a table that exists in
+# a migration but not in the metadata is real drift.
+from . import models_agent as _models_agent  # noqa: E402,F401
