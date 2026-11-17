@@ -398,6 +398,19 @@ export interface TokenScope {
   id: string;
   label: string;
   description: string;
+  /** True for the "all in" scope that grants every role permission. */
+  full_access?: boolean;
+}
+
+export interface TokenScopeResponse {
+  scopes: TokenScope[];
+  /** The account's role — what an admin token is bounded by. */
+  account_role?: string;
+  account_permissions?: string[];
+  /** Exactly what the admin scope would grant this account. */
+  admin_grants?: string[];
+  excluded: string[];
+  note: string;
 }
 
 export interface PersonalToken {

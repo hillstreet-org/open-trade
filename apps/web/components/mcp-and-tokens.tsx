@@ -20,6 +20,8 @@ export function McpAndTokens() {
   const [tokens, setTokens] = useState<PersonalToken[]>([]);
   const [scopes, setScopes] = useState<TokenScope[]>([]);
   const [excluded, setExcluded] = useState<string[]>([]);
+  const [accountRole, setAccountRole] = useState<string>("");
+  const [adminGrants, setAdminGrants] = useState<string[]>([]);
   const [created, setCreated] = useState<CreatedToken | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -47,6 +49,8 @@ export function McpAndTokens() {
     if (sc.status === "fulfilled") {
       setScopes(sc.value.scopes);
       setExcluded(sc.value.excluded);
+      setAccountRole(sc.value.account_role ?? "");
+      setAdminGrants(sc.value.admin_grants ?? []);
     }
     const failed = [s, t, k, sc].find((r) => r.status === "rejected");
     setError(
@@ -303,11 +307,21 @@ export function McpAndTokens() {
                       : "border-ink-700 text-slate-500 hover:text-slate-300"
                   }`}
                 >
+                  {s.full_access && "\u2605 "}
                   {s.label}
                 </button>
               );
             })}
           </div>
+
+          {adminGrants.length > 0 && (
+            <p className="text-2xs leading-relaxed text-slate-600">
+              <span className="text-slate-500">Full admin control</span> grants every permission of
+              your <span className="text-slate-400">{accountRole}</span> role ({adminGrants.length}):{" "}
+              {adminGrants.join(", ")}. It cannot exceed the role, and no permission here can place a
+              live order or move funds.
+            </p>
+          )}
           {excluded.length > 0 && (
             <p className="text-2xs leading-relaxed text-slate-600">
               Never available to any token: {excluded.join(", ")}.

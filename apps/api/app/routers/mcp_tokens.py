@@ -27,19 +27,50 @@ from sqlalchemy.orm import Session
 from ..audit import record_audit
 from ..db import get_db
 from ..models import McpServer, PersonalToken
-from ..security import client_ip, require_permission
+from ..security import client_ip, permissions_for, require_permission
 
 router = APIRouter(prefix="/integrations", tags=["integrations"])
 
 # Every scope a token may hold. Note what is absent: no trading, no withdrawal,
 # no transfer, no key access. That absence is the guarantee.
+#
+# ``admin`` is the "all in" scope: it grants every permission the account's role
+# already has, so a token can drive the whole platform exactly as its owner can.
+# It is still bounded by the role — and the role permission set contains no
+# live-trading, withdrawal, transfer or key-access entry — so even a full-admin
+# token cannot place a live order or move funds.
 SCOPES: list[dict] = [
+    {
+        "id": "admin",
+        "label": "Full admin control (all in)",
+        "description": (
+            "Every permission this account's role holds, so the token can do "
+            "anything the account can. Still bounded by the role, and still "
+            "unable to reach live trading, withdrawals, transfers or keys."
+        ),
+        "full_access": True,
+    },
     {"id": "market:read", "label": "Read market data", "description": "Prices, candles, exchange info."},
     {"id": "portfolio:read", "label": "Read portfolio", "description": "Simulated balances and positions."},
+    {"id": "portfolio:write", "label": "Trade the virtual portfolio", "description": "Place simulated orders and reset the paper account."},
+    {"id": "orders:write", "label": "Place simulated orders", "description": "Simulated fills only; no exchange is contacted."},
     {"id": "analytics:read", "label": "Read analytics", "description": "Performance, earnings, reconciliation."},
     {"id": "agent:read", "label": "Read agent runs", "description": "Run history, decisions and evidence."},
     {"id": "agent:write", "label": "Run the agent", "description": "Trigger a paper-trading cycle."},
+    {"id": "agent:admin", "label": "Administer the agent layer", "description": "Providers, knowledge, skills and findings."},
+    {"id": "risk:read", "label": "Read risk", "description": "Risk limits, exposure and kill switch state."},
+    {"id": "risk:write", "label": "Change risk limits", "description": "Adjust the limits applied to future simulated orders."},
     {"id": "notifications:read", "label": "Read notifications", "description": "Alerts and summaries."},
+    {"id": "notifications:write", "label": "Manage notifications", "description": "Mark read, change preferences."},
+    {"id": "journal:read", "label": "Read the trade journal", "description": "Journal entries and notes."},
+    {"id": "journal:write", "label": "Write the trade journal", "description": "Add and edit journal entries."},
+    {"id": "strategy:read", "label": "Read strategies", "description": "Strategy definitions and versions."},
+    {"id": "strategy:write", "label": "Edit strategies", "description": "Create and change strategy definitions."},
+    {"id": "backtest:run", "label": "Run backtests", "description": "Backtest a strategy against historical data."},
+    {"id": "integrations:read", "label": "Read integrations", "description": "MCP servers and token metadata."},
+    {"id": "integrations:write", "label": "Manage integrations", "description": "Add MCP servers, mint and revoke tokens."},
+    {"id": "settings:read", "label": "Read settings", "description": "Simulation and risk settings."},
+    {"id": "settings:write", "label": "Change settings", "description": "Edit simulation and risk settings."},
 ]
 SCOPE_IDS = {s["id"] for s in SCOPES}
 
@@ -76,6 +107,17 @@ TEMPLATES: list[dict] = [
         "direction": "inbound",
         "scopes": ["market:read", "notifications:read", "analytics:read"],
         "tools": ["get_health", "get_freshness", "list_notifications"],
+    },
+    {
+        "id": "full_admin",
+        "label": "Full admin control (all in)",
+        "description": (
+            "Everything this account can do, for an agent that runs the platform "
+            "end to end. Bounded by the role; no live trading, no fund movement."
+        ),
+        "direction": "inbound",
+        "scopes": ["admin"],
+        "tools": ["*"],
     },
 ]
 
@@ -220,6 +262,12 @@ def token_scopes(user=Depends(require_permission("integrations:read"))) -> dict:
     """The scope catalogue, plus an explicit statement of what is excluded."""
     return {
         "scopes": SCOPES,
+        # What a token can actually reach is the account's role permissions,
+        # narrowed by the token's scopes. Shown so the UI can say plainly what
+        # "full admin" grants this particular account.
+        "account_role": user.role,
+        "account_permissions": sorted(permissions_for(user.role)),
+        "admin_grants": sorted(permissions_for(user.role)) if "admin" in SCOPE_IDS else [],
         "excluded": [
             "live trading",
             "order placement on an exchange",
@@ -227,7 +275,11 @@ def token_scopes(user=Depends(require_permission("integrations:read"))) -> dict:
             "transfers",
             "exchange private keys",
         ],
-        "note": "No token can be issued with a scope that does not appear above.",
+        "note": (
+            "No token can be issued with a scope that does not appear above. "
+            "The 'admin' scope grants every permission the account's role holds "
+            "and nothing beyond it — no token can place a live order or move funds."
+        ),
     }
 
 

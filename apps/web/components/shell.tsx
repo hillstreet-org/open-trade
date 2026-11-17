@@ -13,18 +13,14 @@ import {
   ChevronsRight,
   Coins,
   FlaskConical,
-  KeyRound,
   LayoutDashboard,
   LineChart,
   LogOut,
   PiggyBank,
-  Plug,
   Radio,
   Scale,
-  Settings,
   ShieldAlert,
   Sparkles,
-  UserRound,
   Wallet,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -38,13 +34,16 @@ import type { User } from "@/lib/types";
  * One entry per thing. Related pages are grouped rather than duplicated:
  * profile, password, 2FA and sessions all live on `/settings/profile`, so there
  * is no separate "Security" entry and no second route to the same data.
+ *
+ * There is deliberately no "Workspace" group. Notifications, Integrations, AI
+ * Providers, Profile & password and Settings live in the account menu in the
+ * sidebar footer (see `AccountMenu`), so they are one click away without
+ * occupying the navigation. The bell in the top bar opens notifications.
  */
 type NavItem = {
   href: string;
   label: string;
   icon: typeof Activity;
-  /** Opens the notification panel instead of navigating. */
-  panel?: "notifications";
 };
 
 const NAV: { group: string; items: NavItem[] }[] = [
@@ -62,6 +61,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
     group: "Intelligence",
     items: [
       { href: "/agent", label: "AI Agent", icon: Bot },
+      { href: "/agent/layer", label: "Agent Layer", icon: Sparkles },
       { href: "/research", label: "Strategy Research", icon: FlaskConical },
       { href: "/risk", label: "Risk Monitoring", icon: ShieldAlert },
       { href: "/journal", label: "Trade Journal", icon: BookOpen },
@@ -76,16 +76,6 @@ const NAV: { group: string; items: NavItem[] }[] = [
       { href: "/bot-history", label: "Bot History", icon: Bot },
       { href: "/portfolio-analytics", label: "Portfolio Analytics", icon: LineChart },
       { href: "/audit-reconciliation", label: "Audit & Reconciliation", icon: Scale },
-    ],
-  },
-  {
-    group: "Workspace",
-    items: [
-      { href: "/notifications", label: "Notifications", icon: Bell, panel: "notifications" },
-      { href: "/integrations", label: "Integrations", icon: Plug },
-      { href: "/settings/ai-providers", label: "AI Providers", icon: KeyRound },
-      { href: "/settings/profile", label: "Profile & password", icon: UserRound },
-      { href: "/settings", label: "Settings", icon: Settings },
     ],
   },
 ];
@@ -217,40 +207,22 @@ export function Shell({ children }: { children: React.ReactNode }) {
               </p>
             )}
             <div className="space-y-0.5">
-              {group.items.map(({ href, label, icon: Icon, panel }) => {
+              {group.items.map(({ href, label, icon: Icon }) => {
                 const active =
-                  !panel && (pathname === href || pathname.startsWith(`${href}/`));
-                const className = cn(
-                  "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] transition",
-                  active
-                    ? "bg-accent/10 font-medium text-accent"
-                    : "text-slate-400 hover:bg-ink-800 hover:text-slate-200",
-                  collapsed && "justify-center px-0",
-                );
-                if (panel === "notifications") {
-                  return (
-                    <button
-                      key={href}
-                      type="button"
-                      title={collapsed ? label : undefined}
-                      onClick={() => {
-                        setNotificationsOpen(true);
-                        onNavigate?.();
-                      }}
-                      className={className}
-                    >
-                      <Icon className="h-4 w-4 shrink-0" />
-                      {!collapsed && <span className="truncate">{label}</span>}
-                    </button>
-                  );
-                }
+                  pathname === href || pathname.startsWith(`${href}/`);
                 return (
                   <Link
                     key={href}
                     href={href}
                     title={collapsed ? label : undefined}
                     onClick={onNavigate}
-                    className={className}
+                    className={cn(
+                      "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] transition",
+                      active
+                        ? "bg-accent/10 font-medium text-accent"
+                        : "text-slate-400 hover:bg-ink-800 hover:text-slate-200",
+                      collapsed && "justify-center px-0",
+                    )}
                   >
                     <Icon className="h-4 w-4 shrink-0" />
                     {!collapsed && <span className="truncate">{label}</span>}
@@ -378,7 +350,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <div className="relative ml-auto flex items-center gap-1">
             <NotificationBell onOpen={openNotifications} />
             <div className="lg:hidden">
-              <AccountMenu user={user} placement="down" />
+              <AccountMenu
+                user={user}
+                placement="down"
+                onOpenNotifications={() => setNotificationsOpen(true)}
+              />
             </div>
             <NotificationsPanel
               open={notificationsOpen}
