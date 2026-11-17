@@ -212,6 +212,35 @@ def persist_new_fills(
     return created
 
 
+def _db_order_id_for_engine_reference(
+    db: Session, account: TradingAccount, engine: SimulationEngine, reference: str | None
+) -> str | None:
+    """Translate an engine order id into the id of the persisted ``orders`` row.
+
+    The simulation engine mints its own ids (``ord-<hex>``) while the ORM mints
+    ``ord_<hex>``, so the engine's id is *never* a primary key in ``orders``.
+    Copying it straight into ``ledger_entries.reference`` produced a dangling
+    pointer on every single trade: the ledger could not be joined back to the
+    order that caused it, so a cash movement had no traceable cause.
+
+    ``client_order_id`` is the stable key both sides share (``persist_order``
+    upserts on it), so resolve through that. Anything that is not an engine
+    order reference (a deposit, a manual adjustment) is passed through as-is.
+    """
+    if not reference:
+        return reference
+    engine_order = engine.orders.get(reference)
+    if engine_order is None:
+        return reference
+    row_id = db.scalar(
+        select(OrderRow.id).where(
+            OrderRow.account_id == account.id,
+            OrderRow.client_order_id == engine_order.client_order_id,
+        )
+    )
+    return row_id or reference
+
+
 def persist_ledger(db: Session, account: TradingAccount, engine: SimulationEngine) -> None:
     """Append any ledger entries the DB has not seen yet."""
     last_seq = (
@@ -235,7 +264,9 @@ def persist_ledger(db: Session, account: TradingAccount, engine: SimulationEngin
                 balance_after=entry.balance_after,
                 symbol=entry.symbol,
                 quantity=entry.quantity,
-                reference=entry.reference,
+                reference=_db_order_id_for_engine_reference(
+                    db, account, engine, entry.reference
+                ),
                 memo=entry.memo,
                 created_at=entry.created_at,
             )
