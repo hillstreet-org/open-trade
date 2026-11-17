@@ -23,6 +23,7 @@ import {
   Scale,
   Settings,
   ShieldAlert,
+  Sparkles,
   UserRound,
   Wallet,
 } from "lucide-react";
