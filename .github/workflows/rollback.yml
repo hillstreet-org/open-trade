@@ -181,7 +181,17 @@ jobs:
   alert:
     name: Alert
     needs: [detect, investigate, rollback]
-    if: always()
+    # This workflow is triggered by `workflow_run: completed`, which fires on
+    # success as well as failure. `detect` guards itself on
+    # conclusion == 'failure', so on a green deploy detect/investigate/rollback
+    # are all skipped. A bare `always()` here overrode that skip chain and made
+    # this job open an incident issue with an empty environment and an empty
+    # rollback target on every successful release. Gate it on the same
+    # condition as `detect`: alert only when a failure was actually detected.
+    # `always()` is kept so the alert still fires when the rollback itself
+    # fails (needs.rollback.result is consulted below).
+    if: >
+      always() && needs.detect.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Open an incident issue
