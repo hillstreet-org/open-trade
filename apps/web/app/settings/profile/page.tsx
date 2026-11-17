@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Avatar } from "@/components/account-menu";
+import { LoginActivityPanel } from "@/components/login-activity";
 import { PageHeader, Shell } from "@/components/shell";
 import { Badge, ErrorState, Loading, Panel, SimulatedNote } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -24,7 +25,6 @@ import type {
   MFARecoveryCodes,
   MFAStatus,
   OAuthIdentity,
-  SessionInfo,
   User,
 } from "@/lib/types";
 
@@ -53,10 +53,10 @@ export default function ProfilePage() {
     text: string;
   } | null>(null);
 
-  // --- security: 2FA, recovery codes, linked providers, sessions ---
+  // --- security: 2FA, recovery codes, linked providers (sessions live in
+  // LoginActivityPanel) ---
   const [mfa, setMfa] = useState<MFAStatus | null>(null);
   const [identities, setIdentities] = useState<OAuthIdentity[]>([]);
-  const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [securityBusy, setSecurityBusy] = useState<string | null>(null);
   const [securityNotice, setSecurityNotice] = useState<{
     tone: "good" | "bad";
@@ -70,14 +70,9 @@ export default function ProfilePage() {
 
   const loadSecurity = useCallback(async () => {
     // Each of these is independent: a failure in one must not blank the others.
-    const [m, ids, sess] = await Promise.allSettled([
-      api.mfaStatus(),
-      api.oauthIdentities(),
-      api.sessions(),
-    ]);
+    const [m, ids] = await Promise.allSettled([api.mfaStatus(), api.oauthIdentities()]);
     if (m.status === "fulfilled") setMfa(m.value);
     if (ids.status === "fulfilled") setIdentities(ids.value);
-    if (sess.status === "fulfilled") setSessions(sess.value);
   }, []);
 
   const load = useCallback(async () => {
@@ -248,22 +243,6 @@ export default function ProfilePage() {
     }
   }
 
-  async function revokeSessions() {
-    setSecurityBusy("sessions");
-    try {
-      const { revoked } = await api.revokeAllSessions();
-      setSecurityNotice({
-        tone: "good",
-        text: `Signed out ${revoked} other session${revoked === 1 ? "" : "s"}.`,
-      });
-      await loadSecurity();
-    } catch (err) {
-      setSecurityNotice({ tone: "bad", text: err instanceof Error ? err.message : String(err) });
-    } finally {
-      setSecurityBusy(null);
-    }
-  }
-
   function copy(text: string) {
     void navigator.clipboard?.writeText(text);
     setSecurityNotice({ tone: "good", text: "Copied to clipboard." });
@@ -286,6 +265,8 @@ export default function ProfilePage() {
         </Panel>
       ) : (
         <div className="space-y-4">
+          <LoginActivityPanel />
+
           <div className="grid gap-4 lg:grid-cols-2">
             <Panel title="Profile" subtitle="Name, email and avatar">
               <div className="space-y-4">
@@ -679,39 +660,6 @@ export default function ProfilePage() {
                 </Panel>
               )}
 
-              <Panel
-                title="Sessions"
-                subtitle="Devices signed in to this account"
-                actions={
-                  sessions.length > 0 ? (
-                    <button
-                      className="btn"
-                      onClick={() => void revokeSessions()}
-                      disabled={securityBusy === "sessions"}
-                    >
-                      Sign out others
-                    </button>
-                  ) : undefined
-                }
-              >
-                {sessions.length === 0 ? (
-                  <p className="text-xs text-slate-500">No active sessions recorded.</p>
-                ) : (
-                  <ul className="space-y-1.5 text-2xs">
-                    {sessions.slice(0, 6).map((s) => (
-                      <li
-                        key={s.id}
-                        className="flex items-center justify-between gap-2 border-b border-ink-800/60 pb-1.5 last:border-0"
-                      >
-                        <span className="num text-slate-400">{s.id}</span>
-                        <span className="text-slate-600">
-                          started {when(s.created_at)} · expires {when(s.expires_at)}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </Panel>
 
               <Panel
                 title="Linked sign-in providers"

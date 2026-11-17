@@ -51,6 +51,7 @@ import type {
   EarningsReport,
   FreshnessResponse,
   IntegrationAudit,
+  LoginActivityResponse,
   IntegrationCapabilities,
   MarginReport,
   MarketDataHealth,
@@ -243,6 +244,8 @@ export const api = {
 
   sessions: () => get<SessionInfo[]>("/profile/sessions"),
   revokeAllSessions: () => post<{ revoked: number }>("/profile/sessions/revoke-all"),
+  loginActivity: () => get<LoginActivityResponse>("/profile/login-activity"),
+  revokeSession: (id: string) => post<{ revoked: number }>(`/profile/sessions/${id}/revoke`),
 
   // settings
   settings: () => get<Setting[]>("/settings"),
