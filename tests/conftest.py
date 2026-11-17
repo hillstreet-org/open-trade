@@ -38,6 +38,11 @@ os.environ["OPEN_TRADE_ANALYTICS_JOBS_ENABLED"] = "false"
 os.environ["OPEN_TRADE_MARKET_ENABLE_WS"] = "false"
 os.environ["OPEN_TRADE_JWT_SECRET"] = "qa-test-secret-not-a-production-value"
 os.environ["OPEN_TRADE_LOG_LEVEL"] = "WARNING"
+# Pin FX to the static reference rate. With the default "live" provider the
+# suite quoted a real vendor, so the funded-account assertions (500 PHP at
+# 58.50 => 8.55 USDT) drifted with the market and failed intermittently.
+os.environ["OPEN_TRADE_FX_PROVIDER"] = "static"
+os.environ["OPEN_TRADE_FX_PHP_PER_USDT"] = "58.50"
 # The auth limiter allows 10 attempts/minute per client. The suite registers and
 # logs in far more often than that from a single test client, so leaving it on
 # makes the whole run fail with 429s that have nothing to do with the code under
