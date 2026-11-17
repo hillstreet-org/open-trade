@@ -3,7 +3,8 @@
 Nine tables in ``open_trade`` carried a ``user_id`` but were created without
 row-level security, while the other 39 tenant tables were protected. These
 tests pin the fix so a future table cannot be added without a policy, and so
-the migration cannot quietly become destructive.
+the migration cannot quietly become destructive or break a non-InsForge
+database.
 """
 
 from __future__ import annotations
@@ -56,6 +57,25 @@ def test_policies_match_the_pattern_used_by_the_rest_of_the_schema():
     assert "current_user_id()" in mod.OWNER_PREDICATE
     assert "is_admin()" in mod.OWNER_PREDICATE
     assert "user_id" in mod.OWNER_PREDICATE
+    # INSERT must not grant the admin bypass: a row is written as its owner.
+    assert "is_admin()" not in mod.INSERT_PREDICATE
+
+
+def test_migration_is_guarded_so_a_bare_database_still_migrates():
+    """RLS must be skipped where the InsForge auth helpers do not exist.
+
+    The gate5 tests run ``alembic upgrade head`` against SQLite, which has no
+    ``ALTER TABLE ... ENABLE ROW LEVEL SECURITY``. Without this guard the whole
+    chain fails and every migration test breaks.
+    """
+    mod = _load()
+    src = MIGRATION.read_text()
+    assert "_rls_supported" in src
+    assert "to_regprocedure('auth.jwt()')" in src
+    assert 'bind.dialect.name != "postgresql"' in src
+    # Both directions must bail out early.
+    assert src.count("if not _rls_supported():") == 2
+    assert callable(mod._rls_supported)
 
 
 def test_migration_is_non_destructive():
