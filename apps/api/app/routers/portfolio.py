@@ -31,7 +31,7 @@ from ..schemas import (
     PortfolioOut,
     PositionOut,
 )
-from ..security import CurrentUser, client_ip, require_permission
+from ..security import client_ip, require_permission
 from ..services import fx_converter, market_service
 from ..services import trading as trading_svc
 from ..services.risk import RiskEngine

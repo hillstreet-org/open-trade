@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from open_trade_market_data import MarketDataUnavailable, SUPPORTED_INTERVALS
 
 from ..config import settings
 from ..schemas import CandleOut, FeedStatusOut, MarketOverviewOut, QualityOut, TickerOut
-from ..security import CurrentUser, require_permission
+from ..security import require_permission
 from ..services import fx_converter, market_service
 
 router = APIRouter(prefix="/market", tags=["market"])

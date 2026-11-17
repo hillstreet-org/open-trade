@@ -16,7 +16,7 @@ name: Build & Publish (Docker Hub) → Deploy (Railway)
 # NOTE ON RAILWAY AUTH
 # --------------------
 # The repo carries a Railway *workspace* token (rlwy_wksp_...). Railway's CLI
-# rejects that token type ("Invalid RAILWAY_TOKEN") — the CLI wants a
+# rejects that token type ("Invalid RAILWAY_TOKEN)" — the CLI wants a
 # project-scoped or account token. The same workspace token is accepted by
 # Railway's public GraphQL API, which this workflow uses instead of the CLI.
 # Every mutation below is one the token is proven to authorise.
@@ -44,7 +44,7 @@ env:
   IMAGE: hillstreet/open-trade
 
 jobs:
-  # ---------------------------------------------------------------------------
+  # ----------------------------------------------------------------------------
   # 1. Resolve the version and the immutable tag set once, so every image in
   #    the release carries exactly the same tags.
   # ---------------------------------------------------------------------------
@@ -205,7 +205,7 @@ jobs:
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
         run: |
-          if [ -z "${RAILWAY_TOKEN}" ]; then
+          if [ -z "$RAILWAY_TOKEN" ]; then
             echo "::warning::RAILWAY_TOKEN is not set — images were published, deploy skipped."
             echo "enabled=false" >> "$GITHUB_OUTPUT"
           else
@@ -242,7 +242,7 @@ jobs:
         run: |
           set -euo pipefail
           API="${PUBLIC_API_URL%/}"
-          # PUBLIC_API_URL already ends in /api/v1; normalise either form.
+          # PUBLIC_API_ULL already ends in /api/v1; normalize either form.
           case "$API" in */api/v1) ;; *) API="$API/api/v1";; esac
 
           for i in $(seq 1 30); do
@@ -254,7 +254,7 @@ jobs:
           ok = d.get('status') == 'ok' and d.get('database', {}).get('ok') is True
           print('health ok:', ok)
           sys.exit(0 if ok else 1)
-          " || { echo 'waiting: health not ok yet'; sleep 10; continue; }
+          " x| { echo 'waiting: health not ok yet'; sleep 10; continue; }
               echo "Health OK"
               exit 0
             fi

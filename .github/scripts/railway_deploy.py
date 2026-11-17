@@ -116,7 +116,7 @@ def main() -> int:
             failures.append(f"{label}: no digest")
             continue
 
-        image = f"{repo}@{digest}"
+        image = f"{repo@}{digest}"
         print(f"[{label}] connecting {image}")
         gql(CONNECT, {"serviceId": service_id, "image": image})
 

@@ -17,7 +17,6 @@ auditable. An LLM can be dropped in without changing any agent.
 
 from __future__ import annotations
 
-from decimal import Decimal
 
 from .base import Agent, DeterministicNarrator, Narrator
 from .contract import AgentResult, ContextPack
@@ -127,13 +126,21 @@ class ReportingAgent(Agent):
     required_facts = ("equity", "total_return_pct")
 
     def narrate(self, pack: ContextPack) -> str:
-        return (
-            f"Portfolio equity is {pack.get('equity')} USDT "
-            f"({pack.get('equity_php')} PHP at {pack.get('fx_rate')} PHP/USDT), "
-            f"a total return of {pack.get('total_return_pct')}% since inception. "
-            f"Sharpe {pack.get('sharpe')}, win rate {pack.get('win_rate_pct')}%. "
-            "All figures are simulated."
-        )
+        # Optional facts are omitted, never rendered as the word "None": a
+        # missing figure must read as absent, not as a value.
+        parts = [f"Portfolio equity is {pack.get('equity')} USDT"]
+        if pack.has("equity_php") and pack.has("fx_rate"):
+            parts[0] += f" ({pack.get('equity_php')} PHP at {pack.get('fx_rate')} PHP/USDT)"
+        parts.append(f"a total return of {pack.get('total_return_pct')}% since inception")
+        extras = []
+        if pack.has("sharpe"):
+            extras.append(f"Sharpe {pack.get('sharpe')}")
+        if pack.has("win_rate_pct"):
+            extras.append(f"win rate {pack.get('win_rate_pct')}%")
+        sentence = ", ".join(parts) + "."
+        if extras:
+            sentence += " " + ", ".join(extras) + "."
+        return sentence + " All figures are simulated."
 
 
 class SystemHealthAgent(Agent):

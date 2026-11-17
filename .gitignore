@@ -11,6 +11,6 @@ var/
 .env
 .DS_Store
 *.egg-info
-.v/
-.v
-*.tsbuildinfo
+
+# ruff
+.ruff_cache/

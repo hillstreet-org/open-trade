@@ -43,17 +43,11 @@ def _engine_kwargs() -> dict[str, Any]:
         # check_same_thread=False is required because FastAPI serves requests
         # from a thread pool; SQLite serialises writes itself.
         return {"connect_args": {"check_same_thread": False}}
-    kwargs: dict[str, Any] = {
+    return {
         "pool_size": settings.db_pool_size,
         "max_overflow": settings.db_max_overflow,
         "pool_pre_ping": True,
     }
-    # Pin every connection to the configured schema. InsForge shares one
-    # Postgres instance across projects, so Open Trade lives in its own schema
-    # and must never resolve unqualified names against ``public``.
-    if settings.db_schema:
-        kwargs["connect_args"] = {"options": f"-csearch_path={settings.db_schema}"}
-    return kwargs
 
 
 engine: Engine = create_engine(

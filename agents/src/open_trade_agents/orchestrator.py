@@ -24,12 +24,6 @@ from .base import Agent, Narrator
 from .contract import AgentResult, ContextPack
 from .specialists import (
     ALL_AGENTS,
-    MarketResearchAgent,
-    PaperTradingAgent,
-    ReportingAgent,
-    RiskAnalysisAgent,
-    StrategyEvaluationAgent,
-    SystemHealthAgent,
 )
 
 logger = logging.getLogger(__name__)

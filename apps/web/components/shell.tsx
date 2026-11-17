@@ -10,11 +10,14 @@ import {
   Bot,
   CandlestickChart,
   FlaskConical,
+  KeyRound,
   LayoutDashboard,
   LogOut,
+  PiggyBank,
   Plug,
   Settings,
   ShieldAlert,
+  ShieldCheck,
   Wallet,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -29,10 +32,13 @@ const NAV = [
   { href: "/trade", label: "Paper Trading", icon: Activity },
   { href: "/portfolio", label: "Virtual Portfolio", icon: Wallet },
   { href: "/analytics", label: "Performance", icon: BarChart3 },
+  { href: "/analytics/binance", label: "Earn Analytics", icon: PiggyBank },
   { href: "/risk", label: "Risk Monitoring", icon: ShieldAlert },
   { href: "/journal", label: "Trade Journal", icon: BookOpen },
   { href: "/notifications", label: "Notifications", icon: Bell },
   { href: "/integrations", label: "Integrations", icon: Plug },
+  { href: "/settings/ai-providers", label: "AI Providers", icon: KeyRound },
+  { href: "/settings/security", label: "Security", icon: ShieldCheck },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 

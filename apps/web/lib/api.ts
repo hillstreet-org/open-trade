@@ -4,22 +4,35 @@ import type {
   AgentConfig,
   AgentEvent,
   AgentRun,
+  AIProvider,
+  AIProviderCatalogEntry,
+  AIProviderTestResult,
   Analytics,
   Backtest,
   Candle,
   CostPreview,
+  EarnAnalytics,
   Fill,
   Health,
   Integration,
+  InviteCreated,
   LedgerEntry,
   MarketOverview,
+  MFAChallenge,
+  MFAEnrollment,
+  MFARecoveryCodes,
+  MFAStatus,
   Notification,
+  OAuthAuthorize,
+  OAuthIdentity,
+  OAuthProvider,
   Order,
   Portfolio,
   RiskEvent,
   RiskSummary,
   Setting,
   Strategy,
+  TokenResponse,
   Trade,
   User,
 } from "./types";
@@ -90,9 +103,9 @@ const del = <T,>(p: string) => request<T>(p, { method: "DELETE" });
 export const api = {
   // auth
   register: (body: { email: string; password: string; display_name?: string; initial_capital_php?: string }) =>
-    post<{ access_token: string; refresh_token: string; user: User }>("/auth/register", body),
+    post<TokenResponse>("/auth/register", body),
   login: (body: { email: string; password: string }) =>
-    post<{ access_token: string; refresh_token: string; user: User }>("/auth/login", body),
+    post<TokenResponse | MFAChallenge>("/auth/login", body),
   me: () => get<User>("/auth/me"),
 
   // market
@@ -182,4 +195,61 @@ export const api = {
 
   // health
   health: () => get<Health>("/health"),
+
+  // -- AI providers -------------------------------------------------------
+  providerCatalog: () => get<AIProviderCatalogEntry[]>("/ai-providers/catalog"),
+  providers: () => get<AIProvider[]>("/ai-providers"),
+  createProvider: (body: {
+    provider: AIProvider["provider"];
+    display_name: string;
+    base_url?: string;
+    api_key: string;
+    model_list?: string[];
+    enabled?: boolean;
+    is_default?: boolean;
+  }) => post<AIProvider>("/ai-providers", body),
+  updateProvider: (
+    id: string,
+    body: Partial<Pick<AIProvider, "display_name" | "base_url" | "model_list" | "enabled" | "is_default">>,
+  ) => patch<AIProvider>(`/ai-providers/${id}`, body),
+  testProvider: (id: string) => post<AIProviderTestResult>(`/ai-providers/${id}/test`),
+  rotateProviderKey: (id: string, api_key: string) =>
+    post<AIProvider>(`/ai-providers/${id}/rotate`, { api_key }),
+  revokeProviderKey: (id: string) => post<AIProvider>(`/ai-providers/${id}/revoke`),
+  deleteProvider: (id: string) => del<void>(`/ai-providers/${id}`),
+
+  // -- OAuth --------------------------------------------------------------
+  oauthProviders: () => get<OAuthProvider[]>("/oauth/providers"),
+  oauthAuthorize: (provider: string) => get<OAuthAuthorize>(`/oauth/${provider}/authorize`),
+  oauthCallback: (body: { provider: "google" | "github"; code: string; state: string }) =>
+    post<TokenResponse | MFAChallenge>("/oauth/callback", body),
+  oauthIdentities: () => get<OAuthIdentity[]>("/oauth/identities"),
+  unlinkIdentity: (id: string) => del<void>(`/oauth/identities/${id}`),
+
+  // -- MFA ----------------------------------------------------------------
+  mfaStatus: () => get<MFAStatus>("/mfa/status"),
+  mfaEnroll: () => post<MFAEnrollment>("/mfa/enroll"),
+  mfaEnrollConfirm: (code: string) =>
+    post<MFARecoveryCodes>("/mfa/enroll/confirm", { code }),
+  mfaVerify: (mfa_token: string, code: string) =>
+    post<TokenResponse>(`/mfa/verify?mfa_token=${encodeURIComponent(mfa_token)}`, { code }),
+  mfaRegenerateRecoveryCodes: (code: string) =>
+    post<MFARecoveryCodes>("/mfa/recovery-codes", { code }),
+  mfaDisable: (code: string) => post<void>("/mfa/disable", { code }),
+
+  // -- invites ------------------------------------------------------------
+  createInvite: (body: { email: string; purpose: "admin_invite" | "password_reset" }) =>
+    post<InviteCreated>("/admin/invites", body),
+  listInvites: () => get<Record<string, string | null>[]>("/admin/invites"),
+  redeemInvite: (body: { token: string; password: string }) =>
+    post<{ email: string; password_set: boolean; mfa_enrollment_required: boolean; message: string }>(
+      "/auth/invites/redeem",
+      body,
+    ),
+  requestPasswordReset: (email: string) =>
+    post<{ accepted: boolean; detail: string }>("/auth/password-reset/request", { email }),
+
+  // -- Binance Earn (read-only) -------------------------------------------
+  earnAnalytics: () => get<EarnAnalytics>("/binance-earn/analytics"),
+  earnCapabilities: () => get<Record<string, unknown>>("/binance-earn/capabilities"),
 };

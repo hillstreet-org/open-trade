@@ -48,7 +48,7 @@ def mark_read(
     return NotificationOut.model_validate(row)
 
 
-@router.post("/read-all", status_code=204)
+@router.post("/read-all", status_code=204, response_model=None)
 def mark_all_read(
     user=Depends(require_permission("notifications:write")), db: Session = Depends(get_db)
 ) -> None:

@@ -319,3 +319,167 @@ export interface Health {
   uptime_seconds: number;
   simulated: boolean;
 }
+
+// -- AI providers -----------------------------------------------------------
+
+export interface AIProvider {
+  id: string;
+  provider: "openai" | "anthropic" | "openrouter" | "openai_compatible";
+  display_name: string;
+  base_url: string;
+  api_key_secret_ref: string | null;
+  api_key_masked: string | null;
+  api_key_fingerprint: string | null;
+  has_key: boolean;
+  model_list: string[];
+  enabled: boolean;
+  is_default: boolean;
+  revoked_at: string | null;
+  last_tested_at: string | null;
+  last_test_ok: boolean | null;
+  last_test_error: string | null;
+  created_at: string;
+}
+
+export interface AIProviderCatalogEntry {
+  provider: AIProvider["provider"];
+  display_name: string;
+  base_url: string;
+  default_models: string[];
+  docs: string;
+}
+
+export interface AIProviderTestResult {
+  ok: boolean;
+  status_code: number | null;
+  model_count: number;
+  models: string[];
+  error: string | null;
+  latency_ms: number;
+  tested_at: string;
+}
+
+// -- OAuth ------------------------------------------------------------------
+
+export interface OAuthProvider {
+  provider: "google" | "github";
+  display_name: string;
+  configured: boolean;
+  authorize_url: string | null;
+}
+
+export interface OAuthAuthorize {
+  provider: string;
+  authorize_url: string;
+  state: string;
+  code_challenge: string;
+  code_challenge_method: string;
+}
+
+export interface OAuthIdentity {
+  id: string;
+  provider: string;
+  provider_email: string | null;
+  linked_at: string;
+  last_used_at: string | null;
+}
+
+// -- MFA --------------------------------------------------------------------
+
+export interface MFAStatus {
+  enrolled: boolean;
+  required: boolean;
+  enrolled_at: string | null;
+  recovery_codes_remaining: number;
+  role: string;
+}
+
+export interface MFAEnrollment {
+  secret: string;
+  provisioning_uri: string;
+  issuer: string;
+  digits: number;
+  period_seconds: number;
+}
+
+export interface MFARecoveryCodes {
+  enrolled: boolean;
+  recovery_codes: string[];
+  message: string;
+}
+
+export interface MFAChallenge {
+  mfa_required: true;
+  mfa_token: string;
+  enrollment_required: boolean;
+  detail: string;
+}
+
+// -- invites ----------------------------------------------------------------
+
+export interface InviteCreated {
+  id: string;
+  email: string;
+  purpose: string;
+  expires_at: string;
+  token: string;
+  delivery: string;
+}
+
+// -- Binance Earn (read-only) ----------------------------------------------
+
+export interface EarnBalance {
+  asset: string;
+  product: string;
+  quantity: string;
+  apr_pct: string;
+  accrued_earnings: string;
+  value_usdt: string;
+  value_php: string;
+  as_of: string;
+}
+
+export interface AutoInvestPlan {
+  external_id: string;
+  source_asset: string;
+  target_asset: string;
+  amount_per_cycle: string;
+  frequency: string;
+  status: string;
+  created_at: string;
+}
+
+export interface AutoInvestExecution {
+  plan_external_id: string;
+  target_asset: string;
+  amount: string;
+  price: string;
+  quantity: string;
+  fee: string;
+  executed_at: string;
+}
+
+export interface EarnAnalytics {
+  read_only: boolean;
+  can_trade: boolean;
+  can_withdraw: boolean;
+  balances: EarnBalance[];
+  plans: AutoInvestPlan[];
+  executions: AutoInvestExecution[];
+  totals: Record<string, string>;
+  fees: Record<string, string>;
+  earnings: Record<string, string>;
+  pnl: Record<string, string>;
+  fx_rate: string;
+  as_of: string;
+  data_source: string;
+  notice: string;
+}
+
+export interface TokenResponse {
+  access_token: string;
+  refresh_token: string;
+  token_type: string;
+  expires_at: string;
+  user: User;
+}
