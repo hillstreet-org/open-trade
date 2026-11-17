@@ -529,7 +529,32 @@ def test_ci_smoke_job_exists_and_is_required():
         if line.strip().startswith("needs: [") and "python" in line
     )
     assert "container-smoke" in needs_block, "the smoke job is not a required check"
-    assert "needs: [python, python-security, web, secrets, migrations, docker" in needs_block
+    # Every gate that must pass before a merge is listed here. The workflow-lint
+    # job was added after release.yml/rollback.yml reached main with a job that
+    # could never succeed, so it is required too.
+    for required in (
+        "python",
+        "python-security",
+        "workflows",
+        "web",
+        "secrets",
+        "migrations",
+        "docker",
+        "container-smoke",
+    ):
+        assert required in needs_block, f"{required} is not a required check"
+
+
+def test_workflow_lint_job_exists_and_is_required():
+    """Workflow YAML must be validated — a broken workflow reached main before."""
+    ci = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "ci.yml").read_text()
+    assert "actionlint" in ci, "no workflow-YAML lint job"
+    needs_block = next(
+        line
+        for line in ci.splitlines()
+        if line.strip().startswith("needs: [") and "python" in line
+    )
+    assert "workflows" in needs_block, "the workflow-lint job is not a required check"
 
 
 def test_lint_covers_github_scripts():

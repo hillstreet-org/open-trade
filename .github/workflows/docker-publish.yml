@@ -229,9 +229,6 @@ jobs:
           SVC_API: ${{ vars.RAILWAY_SERVICE_API_ID }}
           SVC_WORKER: ${{ vars.RAILWAY_SERVICE_WORKER_ID }}
           SVC_WEB: ${{ vars.RAILWAY_SERVICE_WEB_ID }}
-          DIGEST_API: ${{ needs.build.outputs.api_digest }}
-          DIGEST_WORKER: ${{ needs.build.outputs.worker_digest }}
-          DIGEST_WEB: ${{ needs.build.outputs.web_digest }}
           VERSION: ${{ needs.meta.outputs.version }}
         run: python3 .github/scripts/railway_deploy.py
 
@@ -270,9 +267,6 @@ jobs:
             echo "### Deployment"
             echo "- version: \`${{ needs.meta.outputs.version }}\`"
             echo "- commit: \`${{ github.sha }}\`"
-            echo "- api digest: \`${{ needs.build.outputs.api_digest }}\`"
-            echo "- worker digest: \`${{ needs.build.outputs.worker_digest }}\`"
-            echo "- web digest: \`${{ needs.build.outputs.web_digest }}\`"
-            echo "- digests: see the digest-* artifacts"
+            echo "- digests: see the digest-* artifacts (a matrix job cannot expose per-component outputs)"
             echo "- deployed: \`${{ steps.gate.outputs.enabled }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
