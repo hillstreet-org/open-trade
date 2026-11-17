@@ -665,7 +665,11 @@ class AuditLog(Base):
     action: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     resource_type: Mapped[str] = mapped_column(String(48), nullable=False, default="")
     resource_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    outcome: Mapped[str] = mapped_column(String(16), nullable=False, default="success")
+    # 32, not 16. The login path writes "mfa_enrollment_required" (23 chars) and
+    # a 16-char column made every sign-in to an MFA-required account fail with
+    # StringDataRightTruncation inside record_audit -- a bare HTTP 500 whose own
+    # audit row could not be written, because that insert was what failed.
+    outcome: Mapped[str] = mapped_column(String(32), nullable=False, default="success")
     ip_address: Mapped[str | None] = mapped_column(String(64), nullable=True)
     user_agent: Mapped[str | None] = mapped_column(String(255), nullable=True)
     detail: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
