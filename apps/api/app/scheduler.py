@@ -18,7 +18,7 @@ from sqlalchemy import select
 from .config import settings
 from .db import SessionLocal
 from .models import AgentEvent, TradingAccount
-from .services import fx_converter, market_service
+from .services import auto_trade, fx_converter, market_service
 from .services import trading as trading_svc
 from .services.agent import AgentEventQueue, AgentOrchestrator, reap_stale_runs
 from .services.risk import RiskEngine, peak_and_day_start, record_checks
@@ -34,6 +34,9 @@ class Scheduler:
         self.last_risk_at: datetime | None = None
         self.last_queue_at: datetime | None = None
         self.last_reap_at: datetime | None = None
+        self.last_auto_trade_at: datetime | None = None
+        self.auto_trade_cycles = 0
+        self.auto_trade_orders = 0
         self.runs = 0
         self.errors = 0
         self.reaped_runs = 0
@@ -61,6 +64,8 @@ class Scheduler:
             now = asyncio.get_event_loop().time()
             try:
                 await self._reap_runs()
+                # Enqueue first, then drain, so a due cycle runs in this tick.
+                await self._auto_trade()
                 await self._drain_queue()
                 if now - last_snapshot >= settings.scheduler_snapshot_interval_seconds:
                     await self._snapshot_all()
@@ -168,7 +173,19 @@ class Scheduler:
             db.close()
 
     async def _handle_event(self, db, event: AgentEvent) -> None:
-        if event.event_type == "agent.cycle":
+        if event.event_type == auto_trade.AUTO_TRADE_EVENT:
+            result = await auto_trade.run_cycle_for_user(
+                db, user_id=event.user_id, market=_SchedulerMarketView(), force=True
+            )
+            self.auto_trade_cycles += 1
+            self.auto_trade_orders += result.executed
+            logger.info(
+                "auto-trade cycle for %s: %s (%d executed)",
+                event.user_id,
+                result.reason,
+                result.executed,
+            )
+        elif event.event_type == "agent.cycle":
             account = db.scalar(
                 select(TradingAccount).where(
                     TradingAccount.user_id == event.user_id, TradingAccount.is_active.is_(True)
@@ -187,6 +204,35 @@ class Scheduler:
         else:
             logger.info("ignoring unknown agent event type %s", event.event_type)
 
+    async def _auto_trade(self) -> None:
+        """Queue an automated paper-trading cycle for every user who is due.
+
+        This only *enqueues*; the existing ``_drain_queue`` runs the work. That
+        matters, because the queue already provides the properties the loop
+        needs — claim locking so two workers cannot run the same cycle,
+        at-least-once delivery, exponential backoff and a dead-letter state.
+
+        Idempotency: ``enqueue_due_users`` skips a user who already has a
+        queued or running cycle, and ``_due`` skips one whose last cycle is
+        newer than their configured interval. A slow cycle can therefore never
+        stack up behind itself.
+
+        Nothing here touches an exchange. Real-money trading is not enabled by
+        this job and no setting can enable it.
+        """
+        db = SessionLocal()
+        try:
+            queued = auto_trade.enqueue_due_users(db)
+            db.commit()
+            if queued:
+                logger.info("queued %d automated paper-trade cycle(s)", queued)
+            self.last_auto_trade_at = datetime.now(timezone.utc)
+        except Exception:  # noqa: BLE001
+            db.rollback()
+            logger.exception("auto-trade enqueue failed")
+        finally:
+            db.close()
+
     def status(self) -> dict:
         return {
             "enabled": settings.scheduler_enabled,
@@ -199,6 +245,15 @@ class Scheduler:
             "last_queue_at": self.last_queue_at.isoformat() if self.last_queue_at else None,
             "last_reap_at": self.last_reap_at.isoformat() if self.last_reap_at else None,
             "reaped_runs": self.reaped_runs,
+            "auto_trade": {
+                "last_run_at": (
+                    self.last_auto_trade_at.isoformat() if self.last_auto_trade_at else None
+                ),
+                "cycles": self.auto_trade_cycles,
+                "orders": self.auto_trade_orders,
+                "simulated": True,
+                "live_trading": False,
+            },
         }
 
 

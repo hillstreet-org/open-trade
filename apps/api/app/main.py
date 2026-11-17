@@ -59,6 +59,24 @@ async def lifespan(app: FastAPI):
 
     init_sentry()
     await startup_services()
+    # Seed the Settings page defaults for every existing user, so the page is
+    # populated on first load instead of showing empty inputs. Idempotent.
+    try:
+        from .db import SessionLocal
+        from .models import User
+        from .services import settings_service
+        from sqlalchemy import select as _select
+
+        _db = SessionLocal()
+        try:
+            for _uid in _db.scalars(_select(User.id)):
+                settings_service.seed(_db, _uid)
+            _db.commit()
+        finally:
+            _db.close()
+    except Exception:  # noqa: BLE001 - seeding must never block startup
+        logger.warning("could not seed default settings", exc_info=True)
+
     await scheduler.start()
     # Read-only ingestion/analytics jobs run on their own loop so a failure here
     # can never affect the trading scheduler, and vice versa.

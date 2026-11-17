@@ -158,3 +158,61 @@ def change_password(
         detail={"sessions_revoked": int(revoked or 0)},
     )
     db.flush()
+
+
+@router.get("/sessions")
+def list_sessions(user: CurrentUser, db: Session = Depends(get_db)) -> list[dict]:
+    """Active refresh-token sessions for this account.
+
+    Only non-secret metadata is returned: an id, when it was created and when it
+    expires. The token hash is never exposed, so a session list cannot be used
+    to hijack one.
+    """
+    rows = db.scalars(
+        select(RefreshToken)
+        .where(RefreshToken.user_id == user.id, RefreshToken.revoked_at.is_(None))
+        .order_by(RefreshToken.created_at.desc())
+        .limit(50)
+    )
+    now = datetime.now(timezone.utc)
+    out = []
+    for row in rows:
+        expires = row.expires_at
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        out.append(
+            {
+                "id": row.id,
+                "created_at": row.created_at.isoformat() if row.created_at else None,
+                "expires_at": expires.isoformat(),
+                "active": expires > now,
+            }
+        )
+    return out
+
+
+@router.post("/sessions/revoke-all")
+def revoke_all_sessions(
+    request: Request,
+    user: CurrentUser,
+    db: Session = Depends(get_db),
+) -> dict:
+    """Sign out every other device. The caller's own access token stays valid
+    until it expires; its refresh token is revoked like the rest."""
+    revoked = db.execute(
+        update(RefreshToken)
+        .where(RefreshToken.user_id == user.id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=datetime.now(timezone.utc))
+    ).rowcount
+    record_audit(
+        db,
+        action="profile.sessions_revoked",
+        user_id=user.id,
+        actor=user.email,
+        resource_type="user",
+        resource_id=user.id,
+        ip_address=client_ip(request),
+        detail={"sessions_revoked": int(revoked or 0)},
+    )
+    db.flush()
+    return {"revoked": int(revoked or 0)}

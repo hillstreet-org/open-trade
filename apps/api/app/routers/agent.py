@@ -6,8 +6,7 @@ import logging
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from open_trade_simulation import Side
-from open_trade_simulation.money import D, q2
+from open_trade_simulation.money import D
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -22,6 +21,8 @@ from ..schemas import (
 )
 from ..security import client_ip, require_permission
 from ..services import market_service
+from ..services import auto_trade
+from ..services import settings_service
 from ..services import trading as trading_svc
 from ..services.agent import AgentEventQueue, AgentOrchestrator, Proposal
 
@@ -101,38 +102,21 @@ async def run_agent(
     if account is None:
         raise HTTPException(status_code=404, detail="no active trading account")
 
-    engine = trading_svc.load_engine(account)
+    params = settings_service.params_for(db, user.id)
+    engine = trading_svc.load_engine(account, params)
 
     async def execute(proposal: Proposal, price: Decimal) -> str:
         """Execution handler: the ONLY path from a proposal to a fill."""
-        equity = engine.snapshot({proposal.symbol: price}).equity
-        target_value = q2(equity * proposal.target_weight)
-        pos = engine.portfolio.position(proposal.symbol)
-        current_value = q2(pos.quantity * price)
-        delta = q2(target_value - current_value)
-        if abs(delta) < q2(equity * Decimal("0.01")):
-            raise ValueError("rebalance below 1% of equity; skipped as dust")
-        if delta > 0:
-            qty = min(
-                delta / price,
-                engine.max_affordable_quantity(symbol=proposal.symbol, reference_price=price),
-            )
-            order = engine.submit_order(
-                symbol=proposal.symbol, side=Side.BUY, quantity=qty,
-                reference_price=price, strategy_id=proposal.strategy_id,
-            )
-        else:
-            qty = min(pos.quantity, (-delta) / price)
-            order = engine.submit_order(
-                symbol=proposal.symbol, side=Side.SELL, quantity=qty,
-                reference_price=price, strategy_id=proposal.strategy_id,
-            )
-        if order.status.value == "rejected":
-            raise ValueError(order.reject_reason or "order rejected")
-        engine.persist()
-        row = trading_svc.persist_order(db, account, order, source="agent")
-        trading_svc.persist_new_fills(db, account, engine, row)
-        trading_svc.reconcile(db, account, engine)
+        row = trading_svc.execute_proposal(
+            db,
+            account,
+            engine,
+            symbol=proposal.symbol,
+            target_weight=proposal.target_weight,
+            price=price,
+            strategy_id=proposal.strategy_id,
+            source="agent",
+        )
         return row.id
 
     orchestrator = AgentOrchestrator(db, runtime=_build_runtime(db, user.id, account.id))
@@ -206,3 +190,67 @@ def kill_switch(
     )
     db.flush()
     return AgentConfigOut.model_validate(cfg)
+
+
+@router.get("/auto-trade")
+def auto_trade_status(
+    user=Depends(require_permission("agent:read")), db: Session = Depends(get_db)
+) -> dict:
+    """Whether automated paper trading is on, and when it last ran.
+
+    The `live_trading: false` field is not decoration — it is the API telling
+    the client, in the payload itself, that this feature places simulated
+    orders only.
+    """
+    values = settings_service.all_for(db, user.id)
+    last = db.scalar(
+        select(AgentEvent)
+        .where(
+            AgentEvent.user_id == user.id,
+            AgentEvent.event_type == auto_trade.AUTO_TRADE_EVENT,
+        )
+        .order_by(AgentEvent.created_at.desc())
+        .limit(1)
+    )
+    return {
+        "enabled": bool(values.get("auto_trade_enabled")),
+        "interval_seconds": int(values.get("auto_trade_interval_seconds", 900) or 900),
+        "symbols": [
+            s.strip().upper()
+            for s in str(values.get("auto_trade_symbols") or "").split(",")
+            if s.strip()
+        ],
+        "last_event_status": last.status if last else None,
+        "last_event_at": last.created_at.isoformat() if last else None,
+        "simulated": True,
+        "live_trading": False,
+    }
+
+
+@router.post("/auto-trade/run")
+async def auto_trade_run_now(
+    request: Request,
+    user=Depends(require_permission("agent:write")),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Run one automated paper cycle immediately, regardless of the interval.
+
+    This is the "run now" button. It still refuses to do anything if automated
+    trading is off or the kill switch is engaged, and every order it places goes
+    through the same risk gate and audit trail as the scheduled path.
+    """
+    result = await auto_trade.run_cycle_for_user(
+        db, user_id=user.id, market=_MarketView(), force=True
+    )
+    record_audit(
+        db,
+        action="auto_trade.run_now",
+        user_id=user.id,
+        actor=user.email,
+        resource_type="agent_config",
+        resource_id=user.id,
+        ip_address=client_ip(request),
+        detail={**result.to_dict(), "trigger": "manual"},
+    )
+    db.flush()
+    return result.to_dict()
