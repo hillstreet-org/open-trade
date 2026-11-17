@@ -36,6 +36,13 @@ os.environ["OPEN_TRADE_SCHEDULER_ENABLED"] = "false"
 # covered directly by unit tests instead.
 os.environ["OPEN_TRADE_ANALYTICS_JOBS_ENABLED"] = "false"
 os.environ["OPEN_TRADE_MARKET_ENABLE_WS"] = "false"
+# FX must be pinned too. The default provider is ``live``, which quotes PHP per
+# USDT from public endpoints -- so without this the funded capital of every
+# registered test account depended on the real rate that day (8.547 USDT at the
+# old static 58.50, 7.866 at a live 63.56), and the gate3 assertions drifted.
+# ``static`` is the provider the app already ships for exactly this purpose.
+os.environ["OPEN_TRADE_FX_PROVIDER"] = "static"
+os.environ["OPEN_TRADE_FX_PHP_PER_USDT"] = "58.50"
 os.environ["OPEN_TRADE_JWT_SECRET"] = "qa-test-secret-not-a-production-value"
 os.environ["OPEN_TRADE_LOG_LEVEL"] = "WARNING"
 # The auth limiter allows 10 attempts/minute per client. The suite registers and

@@ -39,6 +39,10 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "portfolio:read",
         "analytics:read",
         "journal:read",
+        # Self-scoped: a user may always read their own profile, sessions and
+        # login history, and revoke their own sessions.
+        "profile:read",
+        "profile:write",
     },
     "trader": {
         "market:read",
@@ -59,6 +63,11 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "settings:write",
         "integrations:read",
         "integrations:write",
+        # Self-scoped. Both routes in routers/profile.py require these, and no
+        # role held them -- so /profile/login-activity answered 403 for every
+        # user and per-session revoke was unreachable from the UI.
+        "profile:read",
+        "profile:write",
     },
     "admin": {
         "market:read",
@@ -83,6 +92,8 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "integrations:write",
         "audit:read",
         "users:admin",
+        "profile:read",
+        "profile:write",
     },
 }
 

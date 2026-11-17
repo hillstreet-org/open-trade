@@ -174,9 +174,26 @@ def login(
             outcome="failure",
             detail="invalid credentials",
         )
-        db.flush()
+        # Commit *before* raising. ``get_db`` rolls the session back on any
+        # exception, so a bare flush() here would be undone by the 401 that
+        # follows -- and the failed attempt would be recorded nowhere, leaving
+        # the login-activity list blind to password guessing.
+        db.commit()
         raise HTTPException(status_code=401, detail="invalid email or password")
     if not user.is_active:
+        # A disabled account is security-relevant too, and it takes the same
+        # rollback path, so record and commit it the same way.
+        login_activity.record_login(
+            db,
+            user_id=user.id,
+            email=user.email,
+            ctx=login_activity.RequestContext(
+                ip=client_ip(request), user_agent=request.headers.get("user-agent")
+            ),
+            outcome="failure",
+            detail="account disabled",
+        )
+        db.commit()
         raise HTTPException(status_code=403, detail="account is disabled")
 
     # -- second factor -----------------------------------------------------
