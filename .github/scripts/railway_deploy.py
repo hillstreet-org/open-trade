@@ -112,7 +112,7 @@ def main() -> int:
     for label, service_id, repo in SERVICES:
         digest = digest_for(label)
         if not digest:
-            print(f"[{label}] no digest produced — skipping")
+            print(f"[{label}] no digest produced \u2014 skipping")
             failures.append(f"{label}: no digest")
             continue
 

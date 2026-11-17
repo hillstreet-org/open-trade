@@ -39,14 +39,16 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          pip install -e packages/market_data -e packages/simulation -e apps/api
+          pip install -e packages/market_data -e packages/simulation -e apps/api -e agents
           pip install pytest pytest-asyncio httpx ruff
 
       - name: Lint (ruff)
-        run: ruff check apps packages database scripts
+        run: ruff check apps packages database scripts agents .github/scripts
 
       - name: Tests
-        run: pytest packages apps/api -q --junitxml=reports/pytest.xml
+        run: |
+          mkdir -p reports
+          pytest packages apps/api agents tests -q --junitxml=reports/pytest.xml
 
       - name: Upload test report
         if: always()
@@ -55,6 +57,27 @@ jobs:
           name: pytest-report
           path: reports/pytest.xml
           if-no-files-found: ignore
+
+  # ---------------------------------------------------------------------------
+  # Workflow YAML: syntax and expression checks
+  # ---------------------------------------------------------------------------
+  # release.yml and rollback.yml reached main with a job that could never
+  # succeed, and nothing caught it because no job validated the workflow files
+  # themselves. actionlint parses every workflow, resolves `needs` graphs and
+  # checks ${{ }} expressions against the real context.
+  workflows:
+    name: Workflow lint (actionlint)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download actionlint
+        run: |
+          bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+          ./actionlint -version
+
+      - name: Lint workflows
+        run: ./actionlint -color -shellcheck= .github/workflows/*.yml
 
   # ---------------------------------------------------------------------------
   # Python: static analysis + dependency audit
@@ -131,10 +154,14 @@ jobs:
         with:
           fetch-depth: 0
 
+      # The gitleaks *action* now requires a paid licence for organisations.
+      # The CLI is Apache-2.0 and needs no licence, so run it directly.
       - name: gitleaks
-        uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=8.28.0
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz" \
+            | tar -xz gitleaks
+          ./gitleaks detect --source . --redact --verbose --exit-code 1
 
   # ---------------------------------------------------------------------------
   # Migrations must apply cleanly against a real Postgres
@@ -165,16 +192,18 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          pip install -e packages/market_data -e packages/simulation -e apps/api
+          pip install -e packages/market_data -e packages/simulation -e apps/api -e agents
 
       - name: alembic upgrade head
         env:
           OPEN_TRADE_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/open_trade_ci
+          OPEN_TRADE_SECRETS_KEY: ci-only-not-a-real-secret-key-0000000000000=
         run: alembic upgrade head
 
       - name: alembic downgrade base (reversibility)
         env:
           OPEN_TRADE_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/open_trade_ci
+          OPEN_TRADE_SECRETS_KEY: ci-only-not-a-real-secret-key-0000000000000=
         run: alembic downgrade base
 
   # ---------------------------------------------------------------------------
@@ -194,9 +223,81 @@ jobs:
           context: .
           file: apps/api/Dockerfile
           push: false
+          load: true
           tags: open-trade-api:ci-${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # ---------------------------------------------------------------------------
+  # Container start smoke test
+  #
+  # `docker` above proves the image BUILDS. It does not prove it RUNS — and a
+  # missing runtime dependency (for example a package present in the editable
+  # install but absent from the image) builds perfectly and then crashes on
+  # start. That is exactly the defect this job exists to catch: it boots the
+  # real image and fails the build if the process dies or never answers.
+  # ---------------------------------------------------------------------------
+  container-smoke:
+    name: Container start smoke test
+    runs-on: ubuntu-latest
+    needs: [docker]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build API image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          push: false
+          load: true
+          tags: open-trade-api:smoke
+          cache-from: type=gha
+
+      - name: Start the container and wait for /health
+        run: |
+          set -euo pipefail
+
+          docker run -d --name smoke \
+            -p 8000:8000 \
+            -e OPEN_TRADE_DATABASE_URL="sqlite:////tmp/smoke.db" \
+            -e OPEN_TRADE_SECRETS_KEY="ci-smoke-only-not-a-real-key-0000000000=" \
+            -e OPEN_TRADE_SCHEDULER_ENABLED="false" \
+            -e OPEN_TRADE_ENVIRONMENT="ci" \
+            open-trade-api:smoke
+
+          echo "Waiting for the API to answer on /api/v1/health…"
+          for i in $(seq 1 60); do
+            # A dead container must fail immediately rather than time out.
+            if [ "$(docker inspect -f '{{.State.Running}}' smoke)" != "true" ]; then
+              echo "::error::Container exited before becoming healthy."
+              docker logs smoke || true
+              exit 1
+            fi
+            code=$(curl -s -o /tmp/health.json -w '%{http_code}' \
+              http://localhost:8000/api/v1/health || echo 000)
+            if [ "$code" = "200" ]; then
+              echo "Health returned 200 after ${i}s:"
+              cat /tmp/health.json
+              exit 0
+            fi
+            sleep 1
+          done
+
+          echo "::error::Container did not become healthy within 60s."
+          echo "--- last 200 log lines ---"
+          docker logs --tail 200 smoke || true
+          exit 1
+
+      - name: Dump logs on failure
+        if: failure()
+        run: docker logs smoke || true
+
+      - name: Stop container
+        if: always()
+        run: docker rm -f smoke || true
 
   # ---------------------------------------------------------------------------
   # Single required status check for branch protection
@@ -204,22 +305,26 @@ jobs:
   ci-ok:
     name: CI OK
     if: always()
-    needs: [python, python-security, web, secrets, migrations, docker]
+    needs: [python, python-security, workflows, web, secrets, migrations, docker, container-smoke]
     runs-on: ubuntu-latest
     steps:
       - name: Verify all CI jobs succeeded
         run: |
           echo "python=${{ needs.python.result }}"
           echo "python-security=${{ needs.python-security.result }}"
+          echo "workflows=${{ needs.workflows.result }}"
           echo "web=${{ needs.web.result }}"
           echo "secrets=${{ needs.secrets.result }}"
           echo "migrations=${{ needs.migrations.result }}"
           echo "docker=${{ needs.docker.result }}"
+          echo "container-smoke=${{ needs.container-smoke.result }}"
           if [ "${{ needs.python.result }}" != "success" ] \
+            || [ "${{ needs.workflows.result }}" != "success" ] \
             || [ "${{ needs.web.result }}" != "success" ] \
             || [ "${{ needs.secrets.result }}" != "success" ] \
             || [ "${{ needs.migrations.result }}" != "success" ] \
-            || [ "${{ needs.docker.result }}" != "success" ]; then
+            || [ "${{ needs.docker.result }}" != "success" ] \
+            || [ "${{ needs.container-smoke.result }}" != "success" ]; then
             echo "::error::One or more required CI jobs failed."
             exit 1
           fi

@@ -241,7 +241,7 @@ def test_snapshot_write_is_atomic(tmp_path):
 
 
 def test_journal_records_genesis_so_replay_can_rebuild(tmp_path):
-    eng = _engine(tmp_path)
+    _engine(tmp_path)
     journal = tmp_path / "acct" / "acct.journal.jsonl"
     first = json.loads(journal.read_text().splitlines()[0])
     assert first["kind"] == "genesis"

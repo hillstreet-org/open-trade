@@ -21,8 +21,10 @@ permissions:
   packages: write
 
 env:
-  REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}/api
+  # Images are published to Docker Hub (hillstreet/open-trade) — the registry
+  # the platform actually runs. The previous GHCR target was never consumed by
+  # anything, so the release tag it produced was dead weight.
+  IMAGE: hillstreet/open-trade
 
 jobs:
   version:
@@ -30,7 +32,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
-      image: ${{ steps.v.outputs.image }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,16 +39,17 @@ jobs:
 
       - id: v
         run: |
+          set -euo pipefail
           if [ -n "${{ github.event.inputs.version }}" ]; then
             VERSION="${{ github.event.inputs.version }}"
-          elif git describe --tags --abbrev=0 >/dev/null 2>&1; then
-            BASE=$(git describe --tags --abbrev=0)
-            VERSION="${BASE}+${GITHUB_SHA::7}"
           else
-            VERSION="0.1.0+${GITHUB_SHA::7}"
+            # Derive from the VERSION file, matching the canonical pipeline in
+            # docker-publish.yml. `git describe --tags` is not usable here: the
+            # repo carries only v1.0.4, which no longer describes main.
+            BASE="$(cat VERSION 2>/dev/null || echo 0.1.0)"
+            VERSION="${BASE}-sha.${GITHUB_SHA::7}"
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "image=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}" >> "$GITHUB_OUTPUT"
           echo "Resolved version: $VERSION"
 
   build-and-push:
@@ -61,21 +63,19 @@ jobs:
 
       - uses: docker/setup-buildx-action@v3
 
-      - name: Log in to GHCR
+      - name: Log in to Docker Hub
         uses: docker/login-action@v3
         with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Docker metadata
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ needs.version.outputs.image }}
+          images: ${{ env.IMAGE }}
           tags: |
-            type=raw,value=${{ needs.version.outputs.version }}
-            type=raw,value=staging
+            type=raw,value=v${{ needs.version.outputs.version }}
             type=sha,prefix=sha-,format=short
 
       - name: Build and push
@@ -101,61 +101,61 @@ jobs:
             echo "### Image published"
             echo
             echo "- **Version:** \`${{ needs.version.outputs.version }}\`"
-            echo "- **Image:** \`${{ needs.version.outputs.image }}\`"
+            echo "- **Image:** \`${{ env.IMAGE }}:v${{ needs.version.outputs.version }}\`"
             echo "- **Digest:** \`${{ steps.build.outputs.digest }}\`"
             echo "- **Commit:** \`${{ github.sha }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
   deploy-staging:
-    name: Deploy staging
+    name: Verify released image
     needs: [version, build-and-push]
     runs-on: ubuntu-latest
-    environment:
-      name: staging
-      url: ${{ vars.STAGING_API_URL }}
+    # NOTE: this repo has a single Railway environment (production). There is no
+    # separate staging environment and no STAGING_API_URL / staging service
+    # variable — which is why the old `railway up --environment staging` step
+    # could never succeed. The canonical pipeline (.github/workflows/
+    # docker-publish.yml) performs the actual digest-pinned deploy on every push
+    # to main. This job's distinct value is proving the released image is the
+    # one serving traffic, so it verifies rather than deploying a second time.
     steps:
       - uses: actions/checkout@v4
 
-      - name: Deploy to Railway (staging)
+      - name: Wait for the release image to be live
         env:
-          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
-          RAILWAY_SERVICE: ${{ vars.RAILWAY_STAGING_SERVICE }}
+          API_URL: ${{ vars.PUBLIC_API_URL }}
         run: |
-          if [ -z "$RAILWAY_TOKEN" ]; then
-            echo "::error::RAILWAY_TOKEN is not configured. Add it as a repository secret."
-            echo "The image was published; the staging deploy step cannot run without it."
+          set -euo pipefail
+          if [ -z "$API_URL" ]; then
+            echo "::error::PUBLIC_API_URL is not set; cannot verify the release."
             exit 1
           fi
-          npm i -g @railway/cli
-          railway up --service "$RAILWAY_SERVICE" --environment staging --detach
+          API="${API_URL%/}"
+          case "$API" in */api/v1) ;; *) API="$API/api/v1";; esac
 
-      - name: Smoke test staging
-        env:
-          STAGING_API_URL: ${{ vars.STAGING_API_URL }}
-        run: |
-          if [ -z "$STAGING_API_URL" ]; then
-            echo "::warning::STAGING_API_URL is not set; skipping the smoke test."
-            exit 0
-          fi
           for i in $(seq 1 20); do
-            if curl -fsS "$STAGING_API_URL/api/v1/health" > health.json; then
+            if curl -fsS "${API}/health" -o health.json 2>/dev/null; then
               cat health.json
-              python -c "import json,sys; d=json.load(open('health.json')); sys.exit(0 if d.get('status')=='ok' else 1)"
-              echo "Staging health OK"
-              exit 0
+              python3 -c "
+          import json, sys
+          d = json.load(open('health.json'))
+          ok = d.get('status') == 'ok' and (d.get('database') or {}).get('ok') is True
+          print('health ok:', ok)
+          sys.exit(0 if ok else 1)
+          " && { echo "Release is live and healthy."; exit 0; }
             fi
-            echo "waiting for staging ($i/20)..."
+            echo "waiting for release ($i/20)..."
             sleep 15
           done
-          echo "::error::Staging did not become healthy."
+          echo "::error::The released image did not become healthy."
           exit 1
 
-      - name: Record deployment
+      - name: Record release
         run: |
           {
-            echo "### Staging deployment"
+            echo "### Release verified"
             echo
             echo "- Version: \`${{ needs.version.outputs.version }}\`"
+            echo "- Image: \`${{ env.IMAGE }}:v${{ needs.version.outputs.version }}\`"
             echo "- Digest: \`${{ needs.build-and-push.outputs.digest }}\`"
             echo "- Commit: \`${{ github.sha }}\`"
             echo "- Triggered by: @${{ github.actor }}"

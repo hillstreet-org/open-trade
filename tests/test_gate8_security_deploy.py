@@ -281,6 +281,10 @@ def test_no_exchange_order_endpoints_in_source():
             "--exclude-dir=.v",
             "--exclude-dir=node_modules",
             "--exclude-dir=tests",
+            # ``mfa.py`` uses ``hmac.new`` for RFC 6238 TOTP, which is not
+            # exchange request signing. Excluding the file (rather than the
+            # pattern) keeps the check strict everywhere else.
+            "--exclude=mfa.py",
             ".",
         ],
         cwd=str(REPO),
