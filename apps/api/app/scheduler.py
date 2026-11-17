@@ -258,11 +258,28 @@ class Scheduler:
 
 
 class _SchedulerMarketView:
-    async def price(self, symbol: str) -> Decimal:
+    """Adapter between the scheduler and the market-data service.
+
+    ``run_cycle_for_user`` calls ``get_candles(symbol, interval, limit)`` and
+    ``get_price(symbol)``. This view previously exposed only ``price`` and
+    ``closes``, so every scheduled cycle raised ``AttributeError`` and the
+    automated strategy could never evaluate a single symbol -- the loop looked
+    "enabled" while placing nothing. Both spellings are kept so either caller
+    works.
+    """
+
+    async def get_price(self, symbol: str) -> Decimal:
         return Decimal(str(await market_service().get_price(symbol)))
 
+    async def get_candles(self, symbol: str, interval: str = "1h", limit: int = 48):
+        return await market_service().get_candles(symbol, interval, limit=limit)
+
+    # Backwards-compatible aliases.
+    async def price(self, symbol: str) -> Decimal:
+        return await self.get_price(symbol)
+
     async def closes(self, symbol: str, limit: int) -> list[Decimal]:
-        candles = await market_service().get_candles(symbol, "1h", limit=limit)
+        candles = await self.get_candles(symbol, "1h", limit)
         return [Decimal(str(c.close)) for c in candles]
 
 
