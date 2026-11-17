@@ -740,3 +740,65 @@ from . import models_agent as _models_agent  # noqa: E402,F401
 # same reason: importable on their own, registered here so Alembic and the drift
 # test see one coherent metadata.
 from . import models_analytics as _models_analytics  # noqa: E402,F401
+
+
+class McpServer(Base, TimestampMixin):
+    """A custom MCP server an AI agent can connect to.
+
+    Modelled on Binance's agent-native MCP server: a named endpoint with a
+    transport, a direction and a set of exposed tools. The credential is a
+    *reference* (``auth_secret_ref``), never the secret itself — the same rule
+    the rest of this codebase follows for provider keys and TOTP secrets.
+
+    ``direction`` is what makes "in and out" explicit:
+      * ``inbound``  — an external agent (ChatGPT, Claude, Hermes) calls us;
+      * ``outbound`` — our agent calls the remote server.
+    """
+
+    __tablename__ = "mcp_servers"
+    __table_args__ = (UniqueConstraint("user_id", "slug", name="uq_mcp_user_slug"),)
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("mcp"))
+    user_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    slug: Mapped[str] = mapped_column(String(64), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    transport: Mapped[str] = mapped_column(String(16), nullable=False, default="http")
+    endpoint_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    direction: Mapped[str] = mapped_column(String(16), nullable=False, default="outbound")
+    auth_type: Mapped[str] = mapped_column(String(24), nullable=False, default="none")
+    auth_secret_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    tools: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_status: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class PersonalToken(Base, TimestampMixin):
+    """A developer / personal token for an agent to call this API.
+
+    Only a SHA-256 hash is stored. The plaintext is returned exactly once, at
+    creation, and is unrecoverable afterwards — the same rule the invite and
+    recovery-code tables follow.
+
+    Scopes are deliberately narrow and cannot include anything that would place
+    a live order: the scope catalogue has no such entry.
+    """
+
+    __tablename__ = "personal_tokens"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("tok"))
+    user_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    kind: Mapped[str] = mapped_column(String(24), nullable=False, default="personal")
+    prefix: Mapped[str] = mapped_column(String(16), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    scopes: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

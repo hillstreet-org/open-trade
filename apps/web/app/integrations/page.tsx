@@ -3,6 +3,7 @@
 import { Plug, Power, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { PageHeader, Shell } from "@/components/shell";
+import { McpAndTokens } from "@/components/mcp-and-tokens";
 import { Badge, Empty, ErrorState, Loading, Panel, SimulatedNote } from "@/components/ui";
 import { api } from "@/lib/api";
 import { ago } from "@/lib/format";
@@ -146,6 +147,8 @@ export default function IntegrationsPage() {
               </ul>
             )}
           </Panel>
+
+          <McpAndTokens />
 
           <SimulatedNote>
             Connectors here are registered for the simulated workspace. No connector can place a real
