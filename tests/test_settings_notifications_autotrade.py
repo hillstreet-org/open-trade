@@ -402,6 +402,63 @@ def test_auto_trade_execution_is_audited(client, trader):
     assert all(r.detail.get("live_trading") is False for r in rows)
 
 
+def test_auto_trade_audit_records_market_data_errors(client, trader, monkeypatch):
+    """A market-data outage must be visible in the audit record.
+
+    Regression: ``errors`` was omitted from the audit detail, so a cycle where
+    every symbol failed to fetch looked byte-identical to a genuine "no signal"
+    cycle (both have an empty ``decisions`` list). That made a real outage
+    invisible in the audit log.
+    """
+    from sqlalchemy import select
+
+    from app.db import SessionLocal
+    from app.models import AuditLog
+    from app.services import auto_trade
+
+    class _BrokenMarket:
+        async def price(self, symbol):  # noqa: ARG002
+            raise RuntimeError("upstream 451")
+
+        async def closes(self, symbol, limit):  # noqa: ARG002
+            raise RuntimeError("upstream 451")
+
+        async def get_candles(self, symbol, interval, limit):  # noqa: ARG002
+            raise RuntimeError("upstream 451")
+
+        async def get_price(self, symbol):  # noqa: ARG002
+            raise RuntimeError("upstream 451")
+
+    client.put(
+        "/api/v1/settings",
+        json={"key": "auto_trade_enabled", "value": True},
+        headers=trader["headers"],
+    )
+
+    import asyncio
+
+    with SessionLocal() as db:
+        asyncio.run(
+            auto_trade.run_cycle_for_user(
+                db, user_id=trader["user"]["id"], market=_BrokenMarket(), force=True
+            )
+        )
+        db.commit()
+
+    with SessionLocal() as db:
+        row = db.scalar(
+            select(AuditLog)
+            .where(
+                AuditLog.action == "auto_trade.cycle",
+                AuditLog.user_id == trader["user"]["id"],
+            )
+            .order_by(AuditLog.seq.desc())
+        )
+    assert row is not None
+    assert row.detail.get("errors"), "market-data failures must be recorded, not swallowed"
+    assert any("451" in str(e) for e in row.detail["errors"])
+
+
 def test_auto_trade_status_is_per_user(client, trader, state_dir):
     other = register(client, email="auto-other@example.com")
     client.put(
