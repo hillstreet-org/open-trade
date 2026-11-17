@@ -22,9 +22,11 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  UserRound,
   Wallet,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { AccountMenu } from "@/components/account-menu";
 import { api, clearTokens, getToken } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import type { User } from "@/lib/types";
@@ -49,6 +51,7 @@ const NAV = [
   { href: "/integrations", label: "Integrations", icon: Plug },
   { href: "/settings/ai-providers", label: "AI Providers", icon: KeyRound },
   { href: "/settings/security", label: "Security", icon: ShieldCheck },
+  { href: "/settings/profile", label: "Profile", icon: UserRound },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 
@@ -125,11 +128,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
             </p>
           </div>
           <div className="flex items-center justify-between gap-2 px-1">
-            <div className="min-w-0">
-              <p className="truncate text-xs font-medium text-slate-300">
-                {user?.display_name || user?.email}
-              </p>
-              <p className="text-2xs uppercase tracking-wide text-slate-600">{user?.role}</p>
+            <div className="min-w-0 flex-1">
+              <AccountMenu user={user} />
             </div>
             <button
               className="rounded-md p-1.5 text-slate-500 transition hover:bg-ink-800 hover:text-danger"
@@ -151,6 +151,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <span className="rounded border border-warn/30 bg-warn/10 px-1.5 py-0.5 text-2xs font-medium uppercase text-warn">
             Simulated
           </span>
+          <div className="ml-auto">
+            <AccountMenu user={user} placement="down" />
+          </div>
         </header>
         <nav className="flex gap-1 overflow-x-auto border-b border-ink-700/60 px-2 py-1.5 lg:hidden">
           {NAV.map(({ href, label }) => (

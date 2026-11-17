@@ -29,6 +29,7 @@ from .routers import (
     notifications,
     oauth,
     portfolio,
+    profile,
     risk,
     settings as settings_router,
     strategy,
@@ -139,6 +140,7 @@ async def unhandled_exception(request: Request, exc: Exception) -> JSONResponse:
 
 for router in (
     auth.router,
+    profile.router,
     mfa.router,
     oauth.router,
     invites.router,

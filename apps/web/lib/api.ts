@@ -129,6 +129,13 @@ export const api = {
     post<TokenResponse | MFAChallenge>("/auth/login", body),
   me: () => get<User>("/auth/me"),
 
+  // profile (account menu)
+  profile: () => get<User>("/profile"),
+  updateProfile: (body: { display_name?: string; email?: string; avatar_url?: string | null }) =>
+    patch<User>("/profile", body),
+  changePassword: (body: { current_password: string; new_password: string }) =>
+    post<void>("/profile/password", body),
+
   // market
   marketOverview: () => get<MarketOverview>("/market/overview"),
   candles: (symbol: string, interval = "1h", limit = 200) =>

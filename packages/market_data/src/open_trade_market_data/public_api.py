@@ -230,6 +230,50 @@ def validate_ticker_24h(payload: Any) -> list[dict[str, Any]]:
     return out
 
 
+#: WebSocket ``24hrTicker`` frames use short field names, unlike the REST
+#: ``/ticker/24hr`` payload. Mapping them here keeps one normalized shape for
+#: both transports instead of silently dropping every streamed ticker.
+WS_TICKER_FIELDS: dict[str, str] = {
+    "last_price": "c",
+    "price_change": "p",
+    "price_change_pct": "P",
+    "high_24h": "h",
+    "low_24h": "l",
+    "volume_24h": "v",
+    "quote_volume_24h": "q",
+    "open_time": "O",
+    "close_time": "C",
+}
+
+
+def validate_ticker_ws(payload: Any) -> dict[str, Any]:
+    """Validate one streamed ``24hrTicker`` event and normalize it.
+
+    The stream payload is a single object with short keys (``c``, ``p``, ``P``,
+    ``h``, ``l``, ``v``, ``q``, ``O``, ``C``) plus the event time ``E``. The
+    result matches :func:`validate_ticker_24h` so downstream code does not care
+    which transport produced the row.
+    """
+    if not isinstance(payload, dict):
+        raise SchemaError("24hrTicker", "<root>", f"expected object, got {type(payload).__name__}")
+    symbol = _require(payload, "s", "24hrTicker", "<root>")
+    if not isinstance(symbol, str) or not symbol.isalnum():
+        raise SchemaError("24hrTicker", "s", f"bad symbol {symbol!r}")
+    row: dict[str, Any] = {"symbol": symbol.upper()}
+    for target, wire in WS_TICKER_FIELDS.items():
+        raw = payload.get(wire)
+        if raw is None:
+            raise SchemaError("24hrTicker", wire, "missing field")
+        if target in ("open_time", "close_time"):
+            row[target] = _int(raw, "24hrTicker", wire)
+        else:
+            row[target] = _decimal(raw, "24hrTicker", wire)
+    if row["last_price"] <= 0:
+        raise SchemaError("24hrTicker", "c", f"non-positive price {row['last_price']}")
+    row["event_time"] = _int(payload.get("E", 0), "24hrTicker", "E")
+    return row
+
+
 def validate_kline_row(raw: Any, symbol: str, interval: str, *, index: int = 0) -> dict[str, Any]:
     """Validate one kline array and return Decimal-typed fields.
 
@@ -964,8 +1008,9 @@ class PublicMarketStream:
         event = data.get("e")
         try:
             if event == "24hrTicker" and self.on_ticker is not None:
-                rows = validate_ticker_24h(data)
-                await _maybe_await(self.on_ticker, rows[0])
+                ticker = validate_ticker_ws(data)
+                ticker["source"] = SOURCE_WS
+                await _maybe_await(self.on_ticker, ticker)
             elif event == "kline" and self.on_candle is not None:
                 k = data["k"]
                 row = [k["t"], k["o"], k["h"], k["l"], k["c"], k["v"], k["T"], k.get("q", 0), k.get("n", 0)]
