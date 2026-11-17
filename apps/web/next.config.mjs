@@ -1,4 +1,6 @@
-import { withSentryConfig } from "@sentry/nextjs";
+// Sentry 11 moved the build-time wrapper to its own subpath; the package root
+// no longer exports it, so importing from "@sentry/nextjs" fails the build.
+import { withSentryConfig } from "@sentry/nextjs/config";
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
