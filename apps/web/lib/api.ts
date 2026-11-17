@@ -71,6 +71,7 @@ import type {
   McpTemplate,
   PersonalToken,
   TokenScope,
+  TokenScopeResponse,
   PortfolioHistory,
   PortfolioReport,
   ReconciliationHistory,
@@ -247,7 +248,7 @@ export const api = {
 
   // personal / developer tokens
   tokenScopes: () =>
-    get<{ scopes: TokenScope[]; excluded: string[]; note: string }>("/integrations/tokens/scopes"),
+    get<TokenScopeResponse>("/integrations/tokens/scopes"),
   tokens: () => get<PersonalToken[]>("/integrations/tokens"),
   createToken: (body: Record<string, unknown>) =>
     post<CreatedToken>("/integrations/tokens", body),

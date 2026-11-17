@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronDown, KeyRound, LogOut, Settings, ShieldCheck, UserRound } from "lucide-react";
+import { Bell, ChevronDown, KeyRound, LogOut, Plug, Settings, ShieldCheck, UserRound } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, clearTokens } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -57,18 +57,25 @@ export function Avatar({
 /**
  * Account menu in the sidebar footer.
  *
- * Profile edits and password changes live on `/settings/profile`; this menu is
- * the entry point plus sign-out. It closes on outside click and on Escape so it
- * behaves like a normal menu on both desktop and touch.
+ * This menu is the home of everything that used to sit in a "Workspace" sidebar
+ * group: Integrations, AI Providers, Profile & password (which also carries 2FA,
+ * login activity and session revocation) and Settings. Nothing here is also in
+ * the sidebar, so there is exactly one way to reach each page.
+ *
+ * It closes on outside click and on Escape so it behaves like a normal menu on
+ * both desktop and touch.
  */
 export function AccountMenu({
   user,
   placement = "up",
   collapsed = false,
+  onOpenNotifications,
 }: {
   user: User | null;
   placement?: "up" | "down";
   collapsed?: boolean;
+  /** Opens the notification panel — notifications is a panel, not a page. */
+  onOpenNotifications?: () => void;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -92,8 +99,9 @@ export function AccountMenu({
 
   const items = [
     { href: "/settings/profile", label: "Profile & password", icon: UserRound },
-    { href: "/settings/ai-providers", label: "AI providers", icon: KeyRound },
-    { href: "/settings", label: "Workspace settings", icon: Settings },
+    { href: "/integrations", label: "Integrations", icon: Plug },
+    { href: "/settings/ai-providers", label: "AI Providers", icon: KeyRound },
+    { href: "/settings", label: "Settings", icon: Settings },
   ];
 
   return (
@@ -143,6 +151,20 @@ export function AccountMenu({
             </p>
             <p className="truncate text-2xs text-slate-500">{user?.email}</p>
           </div>
+          {onOpenNotifications && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onOpenNotifications();
+              }}
+              className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-slate-400 transition hover:bg-ink-800 hover:text-slate-200"
+            >
+              <Bell className="h-3.5 w-3.5 shrink-0" />
+              Notifications
+            </button>
+          )}
           {items.map(({ href, label, icon: Icon }) => (
             <Link
               key={href}
