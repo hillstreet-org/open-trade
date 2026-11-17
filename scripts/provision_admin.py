@@ -30,6 +30,7 @@ and do not commit it.
 from __future__ import annotations
 
 import argparse
+import os
 import hashlib
 import secrets
 import sys
@@ -54,7 +55,8 @@ def _hash_token(raw: str) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
-def provision(email: str, role: str = "admin") -> int:
+def provision(email: str, role: str = "admin",
+              handover_path: str = "admin_handover.txt") -> int:
     init_db()
     db = SessionLocal()
     try:
@@ -114,35 +116,40 @@ def provision(email: str, role: str = "admin") -> int:
         db.add(invite)
         db.commit()
 
-        print("=" * 72)
-        print("OPEN TRADE — ADMIN PROVISIONING (one-time credential handover)")
-        print("=" * 72)
-        print(f"account          : {user.email}")
-        print(f"user id          : {user.id}")
-        print(f"role             : {user.role}")
-        print(f"created          : {'yes' if created else 'existing account updated'}")
-        print("password         : NONE SET — redeem the invite token below")
-        print(f"mfa required     : {user.mfa_required}")
-        print(f"totp secret ref  : {ref}")
-        print()
-        print("-- TOTP enrollment (load into an authenticator app) --")
-        print(f"secret           : {secret}")
-        print(f"otpauth uri      : {provisioning_uri(secret, user.email)}")
-        print()
-        print("-- Recovery codes (each works once) --")
-        for code in recovery_codes:
-            print(f"  {code}")
-        print()
-        print("-- Invite token (single use, expires "
-              f"{invite.expires_at.isoformat()}) --")
-        print(f"token            : {raw_token}")
-        print()
-        print("Redeem with:  POST /api/v1/auth/invites/redeem")
-        print('              {"token": "<token>", "password": "<chosen by the user>"}')
-        print()
-        print("No plaintext password exists in the database, in this script or in")
-        print("any config file. Only hashes and ciphertext were stored.")
-        print("=" * 72)
+        # The handover contains a live TOTP secret, ten recovery codes and a
+        # single-use invite token. Writing that to stdout would put it in the
+        # CI log, the shell history and any log shipper. Write it to a
+        # mode-0600 file instead and print only the path.
+        handover = Path(handover_path)
+        handover.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(handover, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("OPEN TRADE — ADMIN PROVISIONING (one-time credential handover)\n")
+            fh.write("=" * 72 + "\n")
+            fh.write(f"account          : {user.email}\n")
+            fh.write(f"user id          : {user.id}\n")
+            fh.write(f"role             : {user.role}\n")
+            fh.write(f"created          : {'yes' if created else 'existing account updated'}\n")
+            fh.write("password         : NONE SET — redeem the invite token below\n")
+            fh.write(f"mfa required     : {user.mfa_required}\n")
+            fh.write(f"totp secret ref  : {ref}\n\n")
+            fh.write("-- TOTP enrollment (load into an authenticator app) --\n")
+            fh.write(f"secret           : {secret}\n")
+            fh.write(f"otpauth uri      : {provisioning_uri(secret, user.email)}\n\n")
+            fh.write("-- Recovery codes (each works once) --\n")
+            for code in recovery_codes:
+                fh.write(f"  {code}\n")
+            fh.write("\n-- Invite token (single use, expires "
+                     f"{invite.expires_at.isoformat()}) --\n")
+            fh.write(f"token            : {raw_token}\n\n")
+            fh.write("Redeem with:  POST /api/v1/auth/invites/redeem\n")
+            fh.write('              {"token": "<token>", "password": "<chosen by the user>"}\n\n')
+            fh.write("No plaintext password exists in the database, in this script or in\n")
+            fh.write("any config file. Only hashes and ciphertext were stored.\n")
+            fh.write("=" * 72 + "\n")
+
+        print(f"Credential handover written to {handover} (mode 0600).")
+        print("Move it to a secret store and delete it once the admin has enrolled.")
         return 0
     finally:
         db.close()
@@ -152,8 +159,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--email", default="tanauancharles1@gmail.com")
     parser.add_argument("--role", default="admin", choices=["admin", "trader", "analyst", "viewer"])
+    parser.add_argument(
+        "--handover",
+        default="admin_handover.txt",
+        help="Where to write the one-time credential handover (mode 0600).",
+    )
     args = parser.parse_args()
-    return provision(args.email, args.role)
+    return provision(args.email, args.role, args.handover)
 
 
 if __name__ == "__main__":

@@ -89,9 +89,19 @@ def mask_secret(plaintext: str) -> str:
     return f"{prefix}…{plaintext[-4:]}"
 
 
+# Domain-separation key for display fingerprints. This is NOT a secret and NOT
+# a password hash: it only makes the fingerprint unlinkable to a plain SHA-256
+# of the value, so a leaked fingerprint cannot be matched against a rainbow
+# table. Secrets themselves are protected by Fernet, never by this function.
+_FINGERPRINT_DOMAIN = b"open-trade/secret-fingerprint/v1"
+
+
 def secret_fingerprint(plaintext: str) -> str:
-    """Stable, non-reversible identifier for a secret (first 12 hex chars)."""
-    return hashlib.sha256(plaintext.encode()).hexdigest()[:12]
+    """Stable, non-reversible display identifier for a secret (12 hex chars)."""
+    digest = hashlib.blake2b(
+        plaintext.encode(), key=_FINGERPRINT_DOMAIN, digest_size=16
+    )
+    return digest.hexdigest()[:12]
 
 
 def constant_time_equals(a: str, b: str) -> bool:

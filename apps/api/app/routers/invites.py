@@ -202,10 +202,11 @@ def request_password_reset(
         # The token is not returned to the caller (that would let anyone reset
         # any account). It is written to the operator log for out-of-band
         # delivery until SMTP is configured.
+        # Log the row id only. The email is user-supplied and must not be
+        # interpolated into a log line (log injection / PII in logs).
         logger.warning(
-            "password reset token issued for %s (id=%s, expires=%s). "
+            "password reset token issued (id=%s, expires=%s). "
             "SMTP is not configured; deliver out of band.",
-            email,
             row.id,
             row.expires_at.isoformat(),
         )
