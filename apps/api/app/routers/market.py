@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from open_trade_market_data import MarketDataUnavailable, SUPPORTED_INTERVALS
 
 from ..config import settings
 from ..schemas import CandleOut, FeedStatusOut, MarketOverviewOut, QualityOut, TickerOut
-from ..security import CurrentUser, require_permission
+from ..security import require_permission
 from ..services import fx_converter, market_service
 
 router = APIRouter(prefix="/market", tags=["market"])
@@ -56,6 +55,26 @@ async def overview(user=Depends(require_permission("market:read"))) -> MarketOve
 @router.get("/status", response_model=FeedStatusOut)
 async def status(user=Depends(require_permission("market:read"))) -> FeedStatusOut:
     return FeedStatusOut(**market_service().status().to_dict())
+
+
+@router.get("/fx")
+async def fx_status(
+    force: bool = Query(default=False, description="Re-quote now instead of serving the cache"),
+    user=Depends(require_permission("market:read")),
+) -> dict:
+    """The PHP/USDT reference rate, its source and its true age.
+
+    ``force=true`` re-quotes immediately instead of serving the cached rate, so
+    the UI can offer a manual refresh without waiting for the background tick.
+    """
+    converter = fx_converter()
+    rate = await converter.rate(force=force)
+    payload = rate.to_dict()
+    payload["age_seconds"] = round(converter.age_seconds() or 0.0, 1)
+    payload["stale"] = (converter.age_seconds() or 0.0) > converter.max_age_seconds
+    payload["refresh_interval_seconds"] = settings.fx_refresh_interval_seconds
+    payload["server_time"] = datetime.now(timezone.utc).isoformat()
+    return payload
 
 
 @router.get("/candles", response_model=list[CandleOut])

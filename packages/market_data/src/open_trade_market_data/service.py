@@ -17,9 +17,7 @@ OFFLINE   no cache and no upstream; every read raises ``MarketDataUnavailable``.
 
 from __future__ import annotations
 
-import asyncio
 import logging
-import time
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 from typing import Deque
@@ -227,7 +225,6 @@ class MarketDataService:
     # -- health ------------------------------------------------------------
 
     def status(self) -> FeedStatus:
-        now = datetime.now(timezone.utc)
         ws_connected = self.ws.connected and not self.ws.is_stale
         rest_healthy = self._consecutive_failures < 3
         has_cache = bool(self._tickers) or any(self._candles.values())

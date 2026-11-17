@@ -23,6 +23,7 @@ RUN apt-get update \
 # --- dependencies -----------------------------------------------------------
 COPY packages/market_data /app/packages/market_data
 COPY packages/simulation /app/packages/simulation
+COPY agents /app/agents
 COPY apps/api /app/apps/api
 COPY database /app/database
 COPY alembic.ini /app/alembic.ini
@@ -30,6 +31,7 @@ COPY alembic.ini /app/alembic.ini
 RUN pip install --no-cache-dir \
         -e /app/packages/market_data \
         -e /app/packages/simulation \
+        -e /app/agents \
         -e /app/apps/api
 
 # --- runtime ----------------------------------------------------------------

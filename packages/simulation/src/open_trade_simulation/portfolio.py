@@ -11,7 +11,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Mapping
 
-from .models import PortfolioSnapshot, Position, Side, utcnow
+from .models import PortfolioSnapshot, Position, utcnow
 from .money import ZERO, q2, q8
 
 

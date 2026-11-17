@@ -107,7 +107,7 @@ def update_integration(
     return IntegrationOut.model_validate(row)
 
 
-@router.delete("/{integration_id}", status_code=204)
+@router.delete("/{integration_id}", status_code=204, response_model=None)
 def disconnect(
     integration_id: str,
     user=Depends(require_permission("integrations:write")),
