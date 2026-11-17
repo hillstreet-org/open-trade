@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     # SQLite by default so the API runs with no infrastructure; Postgres in
     # production via OPEN_TRADE_DATABASE_URL.
     database_url: str = "sqlite+pysqlite:///./open_trade.db"
+    # Postgres schema to pin the connection to. InsForge hosts the Open Trade
+    # tables in a dedicated schema on the shared instance so they never collide
+    # with InsForge's own auth/platform tables in ``public``.
+    db_schema: str | None = None
     db_echo: bool = False
     db_pool_size: int = 5
     db_max_overflow: int = 10
@@ -93,6 +97,24 @@ class Settings(BaseSettings):
     # and the app process always open the same file regardless of CWD.
     sqlite_dir: Path | None = None
     log_level: str = "INFO"
+
+    # -- object storage (Cloudflare R2, S3-compatible) ---------------------
+    # Used for exports, backtest artefacts and journal attachments. Left unset
+    # the app runs without object storage rather than failing to boot.
+    r2_endpoint: str | None = None
+    r2_bucket: str | None = None
+    r2_access_key_id: str | None = None
+    r2_secret_access_key: str | None = None
+    r2_region: str = "auto"
+
+    @property
+    def object_storage_configured(self) -> bool:
+        return bool(
+            self.r2_endpoint
+            and self.r2_bucket
+            and self.r2_access_key_id
+            and self.r2_secret_access_key
+        )
 
     # -- http / edge -------------------------------------------------------
     # Comma-separated list. Empty means "development defaults only".
