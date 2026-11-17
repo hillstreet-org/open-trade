@@ -16,7 +16,7 @@ from ..db import get_db
 from ..models import AgentEvent, AuditLog
 from ..schemas import AuditOut, HealthOut
 from ..security import require_permission
-from ..services import market_service
+from ..services import fx_converter, market_service
 
 router = APIRouter(tags=["health"])
 
@@ -39,6 +39,13 @@ def health(db: Session = Depends(get_db)) -> HealthOut:
     except Exception as exc:  # noqa: BLE001
         feed = {"level": "offline", "message": str(exc)[:200]}
 
+    # FX freshness is reported from the cached rate only: health must never
+    # block on a vendor call. ``stale`` tells the operator the number is old.
+    try:
+        fx_state = fx_converter().status()
+    except Exception as exc:  # noqa: BLE001
+        fx_state = {"error": str(exc)[:200], "stale": True}
+
     counts: dict[str, int] = {}
     try:
         for status in ("queued", "processing", "done", "dead"):
@@ -58,6 +65,7 @@ def health(db: Session = Depends(get_db)) -> HealthOut:
         environment=settings.environment,
         database={"ok": db_ok, **db_detail},
         market_data=feed,
+        fx=fx_state,
         scheduler={"enabled": settings.scheduler_enabled, "tick_seconds": settings.scheduler_tick_seconds},
         agent_queue=counts,
         uptime_seconds=round(time.monotonic() - _STARTED_AT, 2),
@@ -67,6 +75,40 @@ def health(db: Session = Depends(get_db)) -> HealthOut:
 @router.get("/health/live")
 def liveness() -> dict:
     return {"status": "alive", "at": datetime.now(timezone.utc).isoformat()}
+
+
+@router.get("/health/storage")
+def storage_health() -> dict:
+    """Report object-storage reachability without failing the whole health check.
+
+    Object storage is optional: exports and backtest artefacts need it, the
+    trading path does not. A misconfigured bucket must not make the service
+    look unhealthy, so this is a separate endpoint.
+    """
+    if not settings.object_storage_configured:
+        return {"configured": False, "ok": False, "detail": "object storage not configured"}
+
+    try:
+        import boto3
+        from botocore.config import Config
+
+        client = boto3.client(
+            "s3",
+            endpoint_url=settings.r2_endpoint,
+            aws_access_key_id=settings.r2_access_key_id,
+            aws_secret_access_key=settings.r2_secret_access_key,
+            region_name=settings.r2_region,
+            config=Config(signature_version="s3v4", retries={"max_attempts": 2}),
+        )
+        client.head_bucket(Bucket=settings.r2_bucket)
+        return {"configured": True, "ok": True, "bucket": settings.r2_bucket}
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "configured": True,
+            "ok": False,
+            "bucket": settings.r2_bucket,
+            "error": str(exc)[:200],
+        }
 
 
 @router.get("/health/ready")

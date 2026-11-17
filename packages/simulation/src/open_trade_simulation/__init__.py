@@ -41,7 +41,14 @@ from .backtest import (
     sma_crossover,
 )
 from .performance import PerformanceAnalyzer, PerformanceMetrics
-from .fx import FXConverter, FXRate, FXQuote, StaticFXProvider, FXProvider
+from .fx import (
+    FXConverter,
+    FXQuote,
+    FXProvider,
+    FXRate,
+    LiveFXProvider,
+    StaticFXProvider,
+)
 from .persistence import JsonSnapshotStore, JournalStore, RestartSafeStore
 
 __all__ = [
@@ -52,8 +59,9 @@ __all__ = [
     "Portfolio", "Ledger",
     "SimulationEngine", "SimulationError", "InsufficientFunds", "InsufficientPosition",
     "Backtester", "BacktestConfig", "BacktestResult",
+    "Bar", "Signal", "buy_and_hold", "momentum", "sma_crossover",
     "PerformanceAnalyzer", "PerformanceMetrics",
-    "FXConverter", "FXRate", "FXQuote", "StaticFXProvider", "FXProvider",
+    "FXConverter", "FXRate", "FXQuote", "StaticFXProvider", "FXProvider", "LiveFXProvider",
     "JsonSnapshotStore", "JournalStore", "RestartSafeStore",
 ]
 

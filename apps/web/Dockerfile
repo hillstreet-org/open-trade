@@ -14,9 +14,23 @@ ENV NEXT_TELEMETRY_DISABLED=1
 # NEXT_PUBLIC_* is inlined at build time, so the API origin must be known here.
 ARG NEXT_PUBLIC_API_URL
 ARG NEXT_PUBLIC_APP_NAME="Open Trade"
+ARG NEXT_PUBLIC_SENTRY_DSN=""
+ARG NEXT_PUBLIC_SENTRY_ENVIRONMENT="production"
+ARG NEXT_PUBLIC_SENTRY_RELEASE=""
+ARG SENTRY_ORG="hillstreet"
+ARG SENTRY_PROJECT="open-trade-web"
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL \
-    NEXT_PUBLIC_APP_NAME=$NEXT_PUBLIC_APP_NAME
-RUN npm run build
+    NEXT_PUBLIC_APP_NAME=$NEXT_PUBLIC_APP_NAME \
+    NEXT_PUBLIC_SENTRY_DSN=$NEXT_PUBLIC_SENTRY_DSN \
+    NEXT_PUBLIC_SENTRY_ENVIRONMENT=$NEXT_PUBLIC_SENTRY_ENVIRONMENT \
+    NEXT_PUBLIC_SENTRY_RELEASE=$NEXT_PUBLIC_SENTRY_RELEASE \
+    SENTRY_ORG=$SENTRY_ORG \
+    SENTRY_PROJECT=$SENTRY_PROJECT
+# The auth token arrives as a BuildKit secret, never as a build arg, so it is
+# not baked into an image layer or the build history.
+RUN --mount=type=secret,id=sentry_auth_token,required=false \
+    export SENTRY_AUTH_TOKEN="$(cat /run/secrets/sentry_auth_token 2>/dev/null || true)" && \
+    npm run build
 
 FROM node:20-alpine AS runner
 WORKDIR /app
