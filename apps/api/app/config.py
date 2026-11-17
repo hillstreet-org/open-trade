@@ -63,14 +63,34 @@ class Settings(BaseSettings):
 
     # -- fx ----------------------------------------------------------------
     fx_php_per_usdt: float = 58.50
-    fx_provider: str = "static"  # static | exchangerate
+    # "live" quotes PHP per USDT from public endpoints and refreshes itself;
+    # "static" pins fx_php_per_usdt (tests / air-gapped deployments).
+    fx_provider: str = "live"  # live | static
     fx_max_age_seconds: float = 300.0
+    # How often the background task re-quotes. 0 disables the background refresh
+    # (each request then refreshes on demand).
+    fx_refresh_interval_seconds: float = 60.0
+    fx_timeout_seconds: float = 8.0
 
     # -- scheduler ---------------------------------------------------------
     scheduler_enabled: bool = True
     scheduler_tick_seconds: int = 30
     scheduler_snapshot_interval_seconds: int = 300
     scheduler_risk_interval_seconds: int = 60
+    # Automated paper trading. This is a *simulation* loop: it places orders on
+    # the in-memory paper book only. There is no live-trading switch anywhere in
+    # this codebase, and no setting can create one.
+    auto_trade_enabled: bool = True
+    auto_trade_default_interval_seconds: int = 900
+
+    # -- read-only analytics jobs ------------------------------------------
+    # Separate switch from ``scheduler_enabled``: the ingestion/analytics jobs
+    # must be independently disableable (tests, a read-only replica, a
+    # maintenance window) without touching the trading scheduler.
+    analytics_jobs_enabled: bool = True
+    analytics_jobs_tick_seconds: int = 15
+    analytics_jobs_symbols: str = "BTCUSDT,ETHUSDT,BNBUSDT,SOLUSDT,XRPUSDT"
+    analytics_jobs_intervals: str = "1m,1h,1d"
 
     # -- agent -------------------------------------------------------------
     agent_max_concurrent_runs: int = 2
@@ -143,6 +163,70 @@ class Settings(BaseSettings):
     open_connect_client_id: str | None = None
     open_connect_client_secret: str | None = None
 
+    # -- agent layer (providers / knowledge / memory / skills / tools) ------
+    # Sampling temperature for the narrator. Zero by default: a trading
+    # narrative should be reproducible, not creative.
+    agent_temperature: float = 0.0
+    agent_max_tokens: int = 900
+    # Per-call ceiling on a provider request. Shorter than the whole-cycle
+    # budget so one slow vendor cannot consume the entire run.
+    agent_provider_timeout_seconds: float = 45.0
+    # How many retrieved passages / memories / skills are injected per run.
+    agent_knowledge_limit: int = 4
+    agent_memory_limit: int = 3
+    agent_skill_limit: int = 2
+    # When true, a provider outage degrades the run to the deterministic
+    # narrator instead of failing it. Production wants true.
+    agent_degrade_on_provider_error: bool = True
+    # Public base URL, used to build absolute links in agent output.
+    public_base_url: str = "http://localhost:3000"
+
+    # -- secrets at rest ---------------------------------------------------
+    # Application key used to encrypt provider API keys and TOTP secrets before
+    # they touch the database. Required in production; in development a key is
+    # derived from the JWT secret so the app still boots with zero config.
+    secrets_key: str | None = None
+
+    # -- OAuth (authorization-code + PKCE) ---------------------------------
+    # One block per provider. A provider is only offered on the login page when
+    # both its client id and its redirect URI are configured.
+    oauth_google_client_id: str | None = None
+    oauth_google_client_secret: str | None = None
+    oauth_google_authorize_url: str = "https://accounts.google.com/o/oauth2/v2/auth"
+    oauth_google_token_url: str = "https://oauth2.googleapis.com/token"
+    oauth_google_userinfo_url: str = "https://openidconnect.googleapis.com/v1/userinfo"
+    oauth_google_scopes: str = "openid email profile"
+
+    oauth_github_client_id: str | None = None
+    oauth_github_client_secret: str | None = None
+    oauth_github_authorize_url: str = "https://github.com/login/oauth/authorize"
+    oauth_github_token_url: str = "https://github.com/login/oauth/access_token"
+    oauth_github_userinfo_url: str = "https://api.github.com/user"
+    oauth_github_scopes: str = "read:user user:email"
+
+    # Where the browser is sent back to after a successful OAuth callback.
+    oauth_redirect_uri: str = "http://localhost:3000/login"
+    # How long an authorization request (state + PKCE verifier) stays valid.
+    oauth_state_ttl_seconds: int = 600
+
+    # -- MFA ---------------------------------------------------------------
+    totp_issuer: str = "Open Trade"
+    totp_digits: int = 6
+    totp_interval_seconds: int = 30
+    # A code is accepted one step either side of now, to tolerate clock drift.
+    totp_valid_window: int = 1
+    recovery_code_count: int = 10
+
+    # -- invites -----------------------------------------------------------
+    invite_ttl_hours: int = 72
+
+    # -- Binance Earn analytics (read-only) --------------------------------
+    # Public market data only. There is deliberately no API key, no secret and
+    # no signed-endpoint setting here: this integration cannot place an order
+    # or move funds because it has no credential to do so with.
+    binance_earn_base_url: str = "https://api.binance.com"
+    binance_earn_timeout_seconds: float = 10.0
+
     @property
     def is_production(self) -> bool:
         return self.environment.lower() in {"production", "prod"}
@@ -176,6 +260,12 @@ class Settings(BaseSettings):
                 problems.append("OPEN_TRADE_CORS_ORIGINS must list the frontend origin")
             if any(o.strip() == "*" for o in self.cors_origins):
                 problems.append("OPEN_TRADE_CORS_ORIGINS must not contain a wildcard")
+            if not self.secrets_key:
+                problems.append(
+                    "OPEN_TRADE_SECRETS_KEY must be set in production so provider keys "
+                    "and TOTP secrets are encrypted with a key that is not derived from "
+                    "the JWT secret"
+                )
         return problems
 
 

@@ -3,26 +3,82 @@
 import type {
   AgentConfig,
   AgentEvent,
+  AgentLayerFinding,
+  AgentLayerInvocation,
+  AgentLayerKnowledge,
+  AgentLayerMemory,
+  AgentLayerProvider,
+  AgentLayerProviderTest,
+  AgentLayerReview,
+  AgentLayerRuntime,
+  AgentLayerSearch,
+  AgentLayerSkill,
+  AgentLayerTool,
   AgentRun,
+  AIProvider,
+  AIProviderCatalogEntry,
+  AIProviderTestResult,
   Analytics,
+  AutoTradeResult,
+  AutoTradeStatus,
   Backtest,
   Candle,
   CostPreview,
+  EarnAnalytics,
   Fill,
   Health,
   Integration,
+  InviteCreated,
   LedgerEntry,
   MarketOverview,
+  MFAChallenge,
+  MFAEnrollment,
+  MFARecoveryCodes,
+  MFAStatus,
   Notification,
+  OAuthAuthorize,
+  OAuthIdentity,
+  OAuthProvider,
   Order,
   Portfolio,
   RiskEvent,
   RiskSummary,
   Setting,
+  SettingField,
+  SessionInfo,
   Strategy,
+  TokenResponse,
   Trade,
   User,
 } from "./types";
+import type {
+  AnalyticsAgentRun,
+  AnalyticsAgentsResponse,
+  BinanceStatus,
+  BotReport,
+  CandlesResponse,
+  CoverageResponse,
+  CreatedToken,
+  EarningsReport,
+  FreshnessResponse,
+  IntegrationAudit,
+  LoginActivityResponse,
+  IntegrationCapabilities,
+  MarginReport,
+  MarketDataHealth,
+  MarketPricesResponse,
+  McpServer,
+  McpTemplate,
+  PersonalToken,
+  TokenScope,
+  TokenScopeResponse,
+  PortfolioHistory,
+  PortfolioReport,
+  ReconciliationHistory,
+  ReconciliationReport,
+  SyncErrorsResponse,
+  SyncJobsResponse,
+} from "./types-readonly";
 
 const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1";
 const TOKEN_KEY = "open_trade_token";
@@ -90,13 +146,32 @@ const del = <T,>(p: string) => request<T>(p, { method: "DELETE" });
 export const api = {
   // auth
   register: (body: { email: string; password: string; display_name?: string; initial_capital_php?: string }) =>
-    post<{ access_token: string; refresh_token: string; user: User }>("/auth/register", body),
+    post<TokenResponse>("/auth/register", body),
   login: (body: { email: string; password: string }) =>
-    post<{ access_token: string; refresh_token: string; user: User }>("/auth/login", body),
+    post<TokenResponse | MFAChallenge>("/auth/login", body),
   me: () => get<User>("/auth/me"),
+
+  // profile (account menu)
+  profile: () => get<User>("/profile"),
+  updateProfile: (body: { display_name?: string; email?: string; avatar_url?: string | null }) =>
+    patch<User>("/profile", body),
+  changePassword: (body: { current_password: string; new_password: string }) =>
+    post<void>("/profile/password", body),
 
   // market
   marketOverview: () => get<MarketOverview>("/market/overview"),
+  marketFx: (force = false) =>
+    get<{
+      php_per_usdt: string;
+      observed_at: string;
+      source: string;
+      is_live: boolean;
+      note: string;
+      age_seconds: number;
+      stale: boolean;
+      refresh_interval_seconds: number;
+      server_time: string;
+    }>(`/market/fx${force ? "?force=true" : ""}`),
   candles: (symbol: string, interval = "1h", limit = 200) =>
     get<Candle[]>(`/market/candles?symbol=${symbol}&interval=${interval}&limit=${limit}`),
   quality: (interval = "1h") =>
@@ -164,6 +239,7 @@ export const api = {
   // notifications
   notifications: (unreadOnly = false) =>
     get<Notification[]>(`/notifications?unread_only=${unreadOnly}`),
+  unreadCount: () => get<{ unread: number }>("/notifications/unread-count"),
   markRead: (id: string) => post<Notification>(`/notifications/${id}/read`),
   markAllRead: () => post<void>("/notifications/read-all"),
 
@@ -176,10 +252,143 @@ export const api = {
     patch<Integration>(`/integrations/${id}`, body),
   disconnectIntegration: (id: string) => del<void>(`/integrations/${id}`),
 
+  // custom MCP servers (inbound and outbound)
+  mcpServers: () => get<McpServer[]>("/integrations/mcp"),
+  mcpTemplates: () => get<McpTemplate[]>("/integrations/mcp/templates"),
+  createMcp: (body: Record<string, unknown>) => post<{ id: string }>("/integrations/mcp", body),
+  deleteMcp: (id: string) => del<void>(`/integrations/mcp/${id}`),
+
+  // personal / developer tokens
+  tokenScopes: () =>
+    get<TokenScopeResponse>("/integrations/tokens/scopes"),
+  tokens: () => get<PersonalToken[]>("/integrations/tokens"),
+  createToken: (body: Record<string, unknown>) =>
+    post<CreatedToken>("/integrations/tokens", body),
+  revokeToken: (id: string) => del<void>(`/integrations/tokens/${id}`),
+
+  sessions: () => get<SessionInfo[]>("/profile/sessions"),
+  revokeAllSessions: () => post<{ revoked: number }>("/profile/sessions/revoke-all"),
+  loginActivity: () => get<LoginActivityResponse>("/profile/login-activity"),
+  revokeSession: (id: string) => post<{ revoked: number }>(`/profile/sessions/${id}/revoke`),
+
   // settings
   settings: () => get<Setting[]>("/settings"),
+  settingFields: () => get<SettingField[]>("/settings/fields"),
   saveSetting: (key: string, value: unknown) => put<Setting>("/settings", { key, value }),
+
+  // automated paper trading (simulated orders only)
+  autoTradeStatus: () => get<AutoTradeStatus>("/agent/auto-trade"),
+  autoTradeRun: () => post<AutoTradeResult>("/agent/auto-trade/run"),
 
   // health
   health: () => get<Health>("/health"),
+
+  // -- AI providers -------------------------------------------------------
+  providerCatalog: () => get<AIProviderCatalogEntry[]>("/ai-providers/catalog"),
+  providers: () => get<AIProvider[]>("/ai-providers"),
+  createProvider: (body: {
+    provider: AIProvider["provider"];
+    display_name: string;
+    base_url?: string;
+    api_key: string;
+    model_list?: string[];
+    enabled?: boolean;
+    is_default?: boolean;
+  }) => post<AIProvider>("/ai-providers", body),
+  updateProvider: (
+    id: string,
+    body: Partial<Pick<AIProvider, "display_name" | "base_url" | "model_list" | "enabled" | "is_default">>,
+  ) => patch<AIProvider>(`/ai-providers/${id}`, body),
+  testProvider: (id: string) => post<AIProviderTestResult>(`/ai-providers/${id}/test`),
+  rotateProviderKey: (id: string, api_key: string) =>
+    post<AIProvider>(`/ai-providers/${id}/rotate`, { api_key }),
+  revokeProviderKey: (id: string) => post<AIProvider>(`/ai-providers/${id}/revoke`),
+  deleteProvider: (id: string) => del<void>(`/ai-providers/${id}`),
+
+  // -- OAuth --------------------------------------------------------------
+  oauthProviders: () => get<OAuthProvider[]>("/oauth/providers"),
+  oauthAuthorize: (provider: string) => get<OAuthAuthorize>(`/oauth/${provider}/authorize`),
+  oauthCallback: (body: { provider: "google" | "github"; code: string; state: string }) =>
+    post<TokenResponse | MFAChallenge>("/oauth/callback", body),
+  oauthIdentities: () => get<OAuthIdentity[]>("/oauth/identities"),
+  unlinkIdentity: (id: string) => del<void>(`/oauth/identities/${id}`),
+
+  // -- MFA ----------------------------------------------------------------
+  mfaStatus: () => get<MFAStatus>("/mfa/status"),
+  mfaEnroll: () => post<MFAEnrollment>("/mfa/enroll"),
+  mfaEnrollConfirm: (code: string) =>
+    post<MFARecoveryCodes>("/mfa/enroll/confirm", { code }),
+  mfaVerify: (mfa_token: string, code: string) =>
+    post<TokenResponse>(`/mfa/verify?mfa_token=${encodeURIComponent(mfa_token)}`, { code }),
+  mfaRegenerateRecoveryCodes: (code: string) =>
+    post<MFARecoveryCodes>("/mfa/recovery-codes", { code }),
+  mfaDisable: (code: string) => post<void>("/mfa/disable", { code }),
+
+  // -- invites ------------------------------------------------------------
+  createInvite: (body: { email: string; purpose: "admin_invite" | "password_reset" }) =>
+    post<InviteCreated>("/admin/invites", body),
+  listInvites: () => get<Record<string, string | null>[]>("/admin/invites"),
+  redeemInvite: (body: { token: string; password: string }) =>
+    post<{ email: string; password_set: boolean; mfa_enrollment_required: boolean; message: string }>(
+      "/auth/invites/redeem",
+      body,
+    ),
+  requestPasswordReset: (email: string) =>
+    post<{ accepted: boolean; detail: string }>("/auth/password-reset/request", { email }),
+
+  // -- Binance Earn (read-only) -------------------------------------------
+  earnAnalytics: () => get<EarnAnalytics>("/binance-earn/analytics"),
+  earnCapabilities: () => get<Record<string, unknown>>("/binance-earn/capabilities"),
+
+  // -- read-only Binance integration & analytics ---------------------------
+  marketDataHealth: () => get<MarketDataHealth>("/market-data/health"),
+  marketDataPrices: (symbols: string) =>
+    get<MarketPricesResponse>(`/market-data/prices?symbols=${encodeURIComponent(symbols)}`),
+  marketDataCandles: (symbol: string, interval: string, limit = 200) =>
+    get<CandlesResponse>(
+      `/market-data/candles?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&limit=${limit}`,
+    ),
+  marketDataCoverage: () => get<CoverageResponse>("/market-data/coverage"),
+  marketDataFreshness: (symbols: string, intervals: string) =>
+    get<FreshnessResponse>(
+      `/market-data/freshness?symbols=${encodeURIComponent(symbols)}&intervals=${encodeURIComponent(intervals)}`,
+    ),
+  binanceStatus: () => get<BinanceStatus>("/binance/status"),
+  binanceSyncJobs: (limit = 50) => get<SyncJobsResponse>(`/binance/sync-jobs?limit=${limit}`),
+  binanceErrors: (limit = 100) => get<SyncErrorsResponse>(`/binance/errors?limit=${limit}`),
+  portfolioReport: (days = 90) => get<PortfolioReport>(`/analytics/portfolio?days=${days}`),
+  portfolioHistory: (days = 90) => get<PortfolioHistory>(`/analytics/portfolio/history?days=${days}`),
+  earningsReport: (days = 365) => get<EarningsReport>(`/analytics/earnings?days=${days}`),
+  botReport: (days = 90) => get<BotReport>(`/analytics/bots?days=${days}`),
+  marginReport: (days = 90) => get<MarginReport>(`/analytics/margin?days=${days}`),
+  reconciliation: (days = 30) => get<ReconciliationReport>(`/analytics/reconciliation?days=${days}`),
+  reconciliationHistory: (limit = 50) =>
+    get<ReconciliationHistory>(`/analytics/reconciliation/history?limit=${limit}`),
+  analyticsAgents: () => get<AnalyticsAgentsResponse>("/analytics/agents"),
+  analyticsAgentRun: (name: string) =>
+    get<AnalyticsAgentRun>(`/analytics/agents/${encodeURIComponent(name)}`),
+  integrationAudit: (limit = 200) => get<IntegrationAudit>(`/audit/integration?limit=${limit}`),
+  integrationCapabilities: () => get<IntegrationCapabilities>("/audit/capabilities"),
+
+  // -- agent layer ---------------------------------------------------------
+  // Analyse / classify / notify / recommend only. No endpoint here can place,
+  // modify or cancel anything, and none returns a credential.
+  agentLayerRuntime: () => get<AgentLayerRuntime>("/agent-layer/runtime"),
+  agentLayerProviders: () => get<AgentLayerProvider[]>("/agent-layer/providers"),
+  agentLayerTestProvider: (id: string) =>
+    post<AgentLayerProviderTest>(`/agent-layer/providers/${encodeURIComponent(id)}/test`),
+  agentLayerKnowledge: () => get<AgentLayerKnowledge[]>("/agent-layer/knowledge"),
+  agentLayerSearch: (q: string, limit = 10) =>
+    get<AgentLayerSearch>(
+      `/agent-layer/knowledge/search?q=${encodeURIComponent(q)}&limit=${limit}`,
+    ),
+  agentLayerMemory: (limit = 50) => get<AgentLayerMemory[]>(`/agent-layer/memory?limit=${limit}`),
+  agentLayerSkills: () => get<AgentLayerSkill[]>("/agent-layer/skills"),
+  agentLayerTools: () => get<AgentLayerTool[]>("/agent-layer/tools"),
+  agentLayerInvocations: (limit = 50) =>
+    get<AgentLayerInvocation[]>(`/agent-layer/invocations?limit=${limit}`),
+  agentLayerImprovements: (limit = 50) =>
+    get<AgentLayerFinding[]>(`/agent-layer/improvements?limit=${limit}`),
+  agentLayerReview: (limit = 50) =>
+    post<AgentLayerReview>(`/agent-layer/improvements/review?limit=${limit}`),
 };

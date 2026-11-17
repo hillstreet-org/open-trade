@@ -61,10 +61,48 @@ class UserOut(ORMModel):
     role: str
     is_active: bool
     created_at: datetime
+    avatar_url: str | None = None
 
 
 class UserWithPermissions(UserOut):
     permissions: list[str] = Field(default_factory=list)
+
+
+class ProfileUpdate(BaseModel):
+    """Self-service profile edit. Every field is optional; omitted means keep."""
+
+    display_name: str | None = Field(default=None, min_length=1, max_length=120)
+    email: EmailStr | None = None
+    avatar_url: str | None = Field(default=None, max_length=400_000)
+
+    @field_validator("avatar_url")
+    @classmethod
+    def _avatar_shape(cls, v: str | None) -> str | None:
+        if v is None or v == "":
+            return None
+        if v.startswith("data:image/"):
+            # Inline avatars are capped so a request body cannot be used as
+            # unbounded storage. 400 KB of base64 is roughly a 300 KB image.
+            if len(v) > 400_000:
+                raise ValueError("avatar image is too large (max ~300 KB)")
+            return v
+        if not v.startswith("https://"):
+            raise ValueError("avatar_url must be an https URL or a data:image URI")
+        return v
+
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=12, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def _not_trivial(cls, v: str) -> str:
+        if v.strip() != v:
+            raise ValueError("password must not start or end with whitespace")
+        if v.lower() in {"password1234", "123456789012", "qwertyuiop12"}:
+            raise ValueError("password is too common")
+        return v
 
 
 # -- market -----------------------------------------------------------------
@@ -462,6 +500,7 @@ class HealthOut(BaseModel):
     environment: str
     database: dict[str, Any]
     market_data: dict[str, Any]
+    fx: dict[str, Any] = {}
     scheduler: dict[str, Any]
     agent_queue: dict[str, Any]
     uptime_seconds: float
@@ -481,3 +520,243 @@ class AuditOut(ORMModel):
 
 
 TokenResponse.model_rebuild()
+
+
+# -- AI providers -----------------------------------------------------------
+
+
+class AIProviderCreate(BaseModel):
+    provider: Literal["openai", "anthropic", "openrouter", "openai_compatible"]
+    display_name: str = Field(min_length=1, max_length=120)
+    base_url: str | None = Field(default=None, max_length=500)
+    api_key: str = Field(min_length=8, max_length=500)
+    model_list: list[str] = Field(default_factory=list)
+    enabled: bool = True
+    is_default: bool = False
+
+    @field_validator("base_url")
+    @classmethod
+    def _http_only(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        if not v.startswith(("http://", "https://")):
+            raise ValueError("base_url must start with http:// or https://")
+        return v.rstrip("/")
+
+
+class AIProviderUpdate(BaseModel):
+    display_name: str | None = Field(default=None, min_length=1, max_length=120)
+    base_url: str | None = Field(default=None, max_length=500)
+    model_list: list[str] | None = None
+    enabled: bool | None = None
+    is_default: bool | None = None
+
+
+class AIProviderRotate(BaseModel):
+    api_key: str = Field(min_length=8, max_length=500)
+
+
+class AIProviderOut(ORMModel):
+    """The public shape of a provider. There is no plaintext key field."""
+
+    id: str
+    provider: str
+    display_name: str
+    base_url: str
+    api_key_secret_ref: str | None
+    api_key_masked: str | None
+    api_key_fingerprint: str | None
+    has_key: bool = False
+    model_list: list[str]
+    enabled: bool
+    is_default: bool
+    revoked_at: datetime | None
+    last_tested_at: datetime | None
+    last_test_ok: bool | None
+    last_test_error: str | None
+    created_at: datetime
+
+
+class AIProviderTestOut(BaseModel):
+    ok: bool
+    status_code: int | None
+    model_count: int
+    models: list[str]
+    error: str | None
+    latency_ms: int
+    tested_at: datetime
+
+
+class AIProviderCatalogEntry(BaseModel):
+    provider: str
+    display_name: str
+    base_url: str
+    default_models: list[str]
+    docs: str
+
+
+# -- OAuth ------------------------------------------------------------------
+
+
+class OAuthProviderOut(BaseModel):
+    provider: str
+    display_name: str
+    configured: bool
+    authorize_url: str | None = None
+
+
+class OAuthAuthorizeOut(BaseModel):
+    provider: str
+    authorize_url: str
+    state: str
+    code_challenge: str
+    code_challenge_method: str = "S256"
+
+
+class OAuthCallbackIn(BaseModel):
+    provider: Literal["google", "github"]
+    code: str = Field(min_length=1, max_length=2000)
+    state: str = Field(min_length=1, max_length=200)
+
+
+class OAuthIdentityOut(ORMModel):
+    id: str
+    provider: str
+    provider_email: str | None
+    linked_at: datetime
+    last_used_at: datetime | None
+
+
+# -- MFA --------------------------------------------------------------------
+
+
+class MFAStatusOut(BaseModel):
+    enrolled: bool
+    required: bool
+    enrolled_at: datetime | None
+    recovery_codes_remaining: int
+    role: str
+
+
+class MFAEnrollOut(BaseModel):
+    secret: str
+    provisioning_uri: str
+    issuer: str
+    digits: int
+    period_seconds: int
+
+
+class MFAVerifyIn(BaseModel):
+    code: str = Field(min_length=6, max_length=20)
+
+
+class MFAEnrollConfirmOut(BaseModel):
+    enrolled: bool
+    recovery_codes: list[str]
+    message: str
+
+
+class MFADisableIn(BaseModel):
+    code: str = Field(min_length=6, max_length=20)
+
+
+class MFAChallengeIn(BaseModel):
+    mfa_token: str
+    code: str = Field(min_length=6, max_length=20)
+
+
+class MFARequiredOut(BaseModel):
+    """Returned by /auth/login when a second factor is still needed."""
+
+    mfa_required: bool = True
+    mfa_token: str
+    enrollment_required: bool = False
+    detail: str
+
+
+# -- invites / password reset ----------------------------------------------
+
+
+class InviteCreateIn(BaseModel):
+    email: EmailStr
+    purpose: Literal["admin_invite", "password_reset"] = "admin_invite"
+
+
+class InviteCreateOut(BaseModel):
+    id: str
+    email: str
+    purpose: str
+    expires_at: datetime
+    # The plaintext token is returned exactly once, to the admin who created it,
+    # so it can be delivered out of band. Only its hash is stored.
+    token: str
+    delivery: str
+
+
+class InviteRedeemIn(BaseModel):
+    token: str = Field(min_length=16, max_length=200)
+    password: str = Field(min_length=12, max_length=128)
+
+
+class InviteRedeemOut(BaseModel):
+    email: str
+    password_set: bool
+    mfa_enrollment_required: bool
+    message: str
+
+
+class PasswordResetRequestIn(BaseModel):
+    email: EmailStr
+
+
+# -- Binance Earn analytics (read-only) ------------------------------------
+
+
+class EarnBalanceOut(BaseModel):
+    asset: str
+    product: str
+    quantity: str
+    apr_pct: str
+    accrued_earnings: str
+    value_usdt: str
+    value_php: str
+    as_of: datetime
+
+
+class AutoInvestPlanOut(BaseModel):
+    external_id: str
+    source_asset: str
+    target_asset: str
+    amount_per_cycle: str
+    frequency: str
+    status: str
+    created_at: datetime
+
+
+class AutoInvestExecutionOut(BaseModel):
+    plan_external_id: str
+    target_asset: str
+    amount: str
+    price: str
+    quantity: str
+    fee: str
+    executed_at: datetime
+
+
+class EarnAnalyticsOut(BaseModel):
+    """Everything on this payload is a read-only observation."""
+
+    read_only: bool = True
+    can_trade: bool = False
+    can_withdraw: bool = False
+    balances: list[EarnBalanceOut]
+    plans: list[AutoInvestPlanOut]
+    executions: list[AutoInvestExecutionOut]
+    totals: dict[str, str]
+    fees: dict[str, str]
+    earnings: dict[str, str]
+    pnl: dict[str, str]
+    fx_rate: str
+    as_of: datetime
+    data_source: str
+    notice: str

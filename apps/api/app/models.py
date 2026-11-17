@@ -73,9 +73,204 @@ class User(Base, TimestampMixin):
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
+    # -- MFA (mirrors open_trade.users in the InsForge schema) -------------
+    # ``totp_secret_ref`` is a *name* (TOTP_SECRET_…), never the secret itself.
+    # The encrypted value lives in ``totp_secret_ciphertext``.
+    totp_secret_ref: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    totp_secret_ciphertext: Mapped[str | None] = mapped_column(Text, nullable=True)
+    totp_enrolled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    mfa_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    oauth_linked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+    # -- profile -----------------------------------------------------------
+    # An https URL or a small ``data:image/...`` URI. Nullable: an account with
+    # no avatar falls back to initials in the UI.
+    avatar_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+
     accounts: Mapped[list["TradingAccount"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
+
+    @property
+    def mfa_enrolled(self) -> bool:
+        return self.totp_enrolled_at is not None and bool(self.totp_secret_ciphertext)
+
+
+class UserRecoveryCode(Base):
+    """A single-use MFA recovery code. Only the SHA-256 hash is stored."""
+
+    __tablename__ = "user_recovery_codes"
+    __table_args__ = (Index("ix_recovery_user_used", "user_id", "used_at"),)
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("rcv"))
+    user_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    code_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class UserInvite(Base):
+    """Invite / password-reset token. Hash-only storage, single use, expiring."""
+
+    __tablename__ = "user_invites"
+    __table_args__ = (Index("ix_invites_email_purpose", "email", "purpose"),)
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("inv"))
+    user_id: Mapped[str | None] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    email: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    purpose: Mapped[str] = mapped_column(String(32), nullable=False, default="admin_invite")
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class OAuthIdentity(Base):
+    """Link between a local user and an external OAuth account.
+
+    ``token_secret_ref`` is a reference only: provider access/refresh tokens are
+    never persisted by this application.
+    """
+
+    __tablename__ = "user_oauth_identities"
+    __table_args__ = (
+        UniqueConstraint("provider", "provider_account_id", name="uq_oauth_provider_account"),
+    )
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("oid"))
+    user_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    provider: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    provider_account_id: Mapped[str] = mapped_column(String(191), nullable=False)
+    provider_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    token_secret_ref: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    scopes: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    linked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class OAuthAuthorizationRequest(Base):
+    """A pending authorization-code + PKCE exchange.
+
+    The PKCE ``code_verifier`` is stored **encrypted** and is deleted the moment
+    the callback consumes it, so a leaked database row cannot be replayed.
+    """
+
+    __tablename__ = "oauth_authorization_requests"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("oar"))
+    state: Mapped[str] = mapped_column(String(128), nullable=False, unique=True, index=True)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    code_verifier_ciphertext: Mapped[str] = mapped_column(Text, nullable=False)
+    redirect_uri: Mapped[str] = mapped_column(String(255), nullable=False)
+    link_user_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class AIProvider(Base, TimestampMixin):
+    """A configured model provider.
+
+    The API key is stored as ciphertext plus a *reference name*; the plaintext
+    never leaves the request that supplied it and is never returned.
+    """
+
+    __tablename__ = "ai_providers"
+    __table_args__ = (
+        UniqueConstraint("user_id", "provider", "display_name", name="uq_provider_user_name"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: new_id("aip"))
+    user_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    provider: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    display_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    base_url: Mapped[str] = mapped_column(Text, nullable=False)
+    api_key_secret_ref: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    api_key_ciphertext: Mapped[str | None] = mapped_column(Text, nullable=True)
+    api_key_masked: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    api_key_fingerprint: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    model_list: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_tested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_test_ok: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    last_test_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class EarnSnapshot(Base):
+    """A read-only point-in-time view of a Binance Earn / auto-invest position.
+
+    This table is populated from *public* market data and operator-supplied
+    statements. It holds no credential and no order intent: there is no column
+    that could express a trade, a transfer or a withdrawal.
+    """
+
+    __tablename__ = "earn_snapshots"
+    __table_args__ = (Index("ix_earn_user_time", "user_id", "as_of"),)
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("ern"))
+    user_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    product: Mapped[str] = mapped_column(String(48), nullable=False, default="flexible")
+    asset: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    quantity: Mapped[Decimal] = mapped_column(QTY, nullable=False, default=Decimal("0"))
+    apr_pct: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
+    accrued_earnings: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
+    as_of: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    source: Mapped[str] = mapped_column(String(32), nullable=False, default="public_market_data")
+    read_only: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class AutoInvestPlan(Base):
+    """An auto-invest plan as reported by the exchange. Read-only mirror."""
+
+    __tablename__ = "auto_invest_plans"
+    __table_args__ = (Index("ix_autoinvest_user_created", "user_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("aip_plan"))
+    user_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    external_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_asset: Mapped[str] = mapped_column(String(16), nullable=False, default="USDT")
+    target_asset: Mapped[str] = mapped_column(String(16), nullable=False)
+    amount_per_cycle: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
+    frequency: Mapped[str] = mapped_column(String(24), nullable=False, default="weekly")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    read_only: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class AutoInvestExecution(Base):
+    """One auto-invest fill, mirrored read-only for analytics."""
+
+    __tablename__ = "auto_invest_executions"
+    __table_args__ = (Index("ix_autoinvest_exec_user_time", "user_id", "executed_at"),)
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("aix"))
+    user_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    plan_external_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    target_asset: Mapped[str] = mapped_column(String(16), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
+    price: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
+    quantity: Mapped[Decimal] = mapped_column(QTY, nullable=False, default=Decimal("0"))
+    fee: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
+    executed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    read_only: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
 
 class RefreshToken(Base):
@@ -533,3 +728,107 @@ class MarketDataQuality(Base):
     gap_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     issues: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+# The agent-layer tables live in ``models_agent`` (kept separate so the agent
+# layer can be imported without pulling in the whole ORM). Import them here so
+# they register on ``Base.metadata``: Alembic's autogenerate and the
+# ORM/migration drift test both read that metadata, and a table that exists in
+# a migration but not in the metadata is real drift.
+from . import models_agent as _models_agent  # noqa: E402,F401
+
+# The read-only Binance / analytics tables live in ``models_analytics`` for the
+# same reason: importable on their own, registered here so Alembic and the drift
+# test see one coherent metadata.
+from . import models_analytics as _models_analytics  # noqa: E402,F401
+
+
+class McpServer(Base, TimestampMixin):
+    """A custom MCP server an AI agent can connect to.
+
+    Modelled on Binance's agent-native MCP server: a named endpoint with a
+    transport, a direction and a set of exposed tools. The credential is a
+    *reference* (``auth_secret_ref``), never the secret itself — the same rule
+    the rest of this codebase follows for provider keys and TOTP secrets.
+
+    ``direction`` is what makes "in and out" explicit:
+      * ``inbound``  — an external agent (ChatGPT, Claude, Hermes) calls us;
+      * ``outbound`` — our agent calls the remote server.
+    """
+
+    __tablename__ = "mcp_servers"
+    __table_args__ = (UniqueConstraint("user_id", "slug", name="uq_mcp_user_slug"),)
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("mcp"))
+    user_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    slug: Mapped[str] = mapped_column(String(64), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    transport: Mapped[str] = mapped_column(String(16), nullable=False, default="http")
+    endpoint_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    direction: Mapped[str] = mapped_column(String(16), nullable=False, default="outbound")
+    auth_type: Mapped[str] = mapped_column(String(24), nullable=False, default="none")
+    auth_secret_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    tools: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_status: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class PersonalToken(Base, TimestampMixin):
+    """A developer / personal token for an agent to call this API.
+
+    Only a SHA-256 hash is stored. The plaintext is returned exactly once, at
+    creation, and is unrecoverable afterwards — the same rule the invite and
+    recovery-code tables follow.
+
+    Scopes are deliberately narrow and cannot include anything that would place
+    a live order: the scope catalogue has no such entry.
+    """
+
+    __tablename__ = "personal_tokens"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("tok"))
+    user_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    kind: Mapped[str] = mapped_column(String(24), nullable=False, default="personal")
+    prefix: Mapped[str] = mapped_column(String(16), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    scopes: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class LoginActivity(Base, TimestampMixin):
+    """One sign-in attempt: successful, failed, or an MFA challenge.
+
+    Recording failures is deliberate — an account owner needs to see someone
+    trying passwords, not just the logins that worked.
+
+    ``session_fingerprint`` ties a success to the refresh token it issued, using
+    a truncated hash rather than the token itself, so revoking a row here can
+    revoke the real session without this table becoming a credential store.
+    """
+
+    __tablename__ = "login_activity"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("log"))
+    user_id: Mapped[str | None] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    # Kept even when no user matched, so a failed attempt is still attributable.
+    email: Mapped[str] = mapped_column(String(320), nullable=False, index=True)
+    outcome: Mapped[str] = mapped_column(String(24), nullable=False, default="success")
+    ip_address: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    user_agent: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    device: Mapped[str] = mapped_column(String(48), nullable=False, default="Unknown")
+    browser: Mapped[str] = mapped_column(String(48), nullable=False, default="Unknown")
+    location: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    session_fingerprint: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    detail: Mapped[str | None] = mapped_column(Text, nullable=True)
