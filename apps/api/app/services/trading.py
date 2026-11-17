@@ -20,6 +20,7 @@ from typing import Any
 from open_trade_simulation import (
     FeeModel,
     RestartSafeStore,
+    Side,
     SimulationEngine,
     SlippageModel,
 )
@@ -28,6 +29,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..config import settings
+from .settings_service import SimParams
 from ..models import (
     EquitySnapshot,
     Fill as FillRow,
@@ -45,16 +47,25 @@ class TradingServiceError(RuntimeError):
     pass
 
 
-def _fee_model() -> FeeModel:
-    return FeeModel(
-        taker_bps=D(str(settings.fee_taker_bps)),
-        maker_bps=D(str(settings.fee_maker_bps)),
+def _fee_model(params: SimParams | None = None) -> FeeModel:
+    """Fee model, taking the taker fee from the user's settings when given.
+
+    The settings page is the source of truth for a simulated fill's cost, so a
+    user who sets 25 bps sees 25 bps charged. Without params we fall back to the
+    deployment defaults, which is what tests and one-off scripts use.
+    """
+    taker = params.fee_taker_bps if params is not None else D(str(settings.fee_taker_bps))
+    return FeeModel(taker_bps=taker, maker_bps=D(str(settings.fee_maker_bps)))
+
+
+def _slippage_model(params: SimParams | None = None) -> SlippageModel:
+    base = (
+        params.slippage_base_bps
+        if params is not None
+        else D(str(settings.slippage_base_bps))
     )
-
-
-def _slippage_model() -> SlippageModel:
     return SlippageModel(
-        base_bps=D(str(settings.slippage_base_bps)),
+        base_bps=base,
         impact_coefficient=D(str(settings.slippage_impact_coefficient)),
         max_bps=D(str(settings.slippage_max_bps)),
     )
@@ -64,19 +75,22 @@ def account_store(account_id: str) -> RestartSafeStore:
     return RestartSafeStore(Path(settings.state_dir) / "accounts", name=account_id)
 
 
-def load_engine(account: TradingAccount) -> SimulationEngine:
+def load_engine(account: TradingAccount, params: SimParams | None = None) -> SimulationEngine:
     """Restore the engine for an account, seeding it on first use."""
     store = account_store(account.id)
     engine = SimulationEngine.restore(
-        store, fee_model=_fee_model(), slippage_model=_slippage_model(), account_id=account.id
+        store,
+        fee_model=_fee_model(params),
+        slippage_model=_slippage_model(params),
+        account_id=account.id,
     )
     if not engine.fills and not engine.orders and engine.portfolio.cash == ZERO:
         # First use: fund from the account row so the peso amount the user chose
         # is the source of truth, not a hardcoded constant.
         engine = SimulationEngine(
             initial_capital=D(account.initial_capital),
-            fee_model=_fee_model(),
-            slippage_model=_slippage_model(),
+            fee_model=_fee_model(params),
+            slippage_model=_slippage_model(params),
             store=store,
             account_id=account.id,
         )
@@ -287,3 +301,67 @@ def reconcile(db: Session, account: TradingAccount, engine: SimulationEngine) ->
         row = persist_order(db, account, order)
         persist_new_fills(db, account, engine, row)
     db.flush()
+
+
+def execute_proposal(
+    db: Session,
+    account: TradingAccount,
+    engine: SimulationEngine,
+    *,
+    symbol: str,
+    target_weight: Decimal,
+    price: Decimal,
+    strategy_id: str | None = None,
+    source: str = "agent",
+) -> OrderRow:
+    """Turn a target weight into one simulated order and persist it.
+
+    This is the single path from an agent proposal to a fill, shared by the
+    manual "Run agent" button and the automated paper-trading loop. Keeping it
+    in one place means the automated loop cannot bypass the risk gate, the
+    audit trail or the idempotent fill dedupe that the manual path uses.
+
+    Paper only: ``engine.submit_order`` is the simulation engine. There is no
+    branch here that could reach an exchange.
+    """
+    equity = engine.snapshot({symbol: price}).equity
+    target_value = q2(equity * target_weight)
+    pos = engine.portfolio.position(symbol)
+    current_value = q2(pos.quantity * price)
+    delta = q2(target_value - current_value)
+
+    # A rebalance smaller than 1% of equity is dust: it would churn fees for no
+    # meaningful change in exposure.
+    if abs(delta) < q2(equity * Decimal("0.01")):
+        raise ValueError("rebalance below 1% of equity; skipped as dust")
+
+    if delta > 0:
+        qty = min(
+            delta / price,
+            engine.max_affordable_quantity(symbol=symbol, reference_price=price),
+        )
+        order = engine.submit_order(
+            symbol=symbol,
+            side=Side.BUY,
+            quantity=qty,
+            reference_price=price,
+            strategy_id=strategy_id,
+        )
+    else:
+        qty = min(pos.quantity, (-delta) / price)
+        order = engine.submit_order(
+            symbol=symbol,
+            side=Side.SELL,
+            quantity=qty,
+            reference_price=price,
+            strategy_id=strategy_id,
+        )
+
+    if order.status.value == "rejected":
+        raise ValueError(order.reject_reason or "order rejected")
+
+    engine.persist()
+    row = persist_order(db, account, order, source=source)
+    persist_new_fills(db, account, engine, row)
+    reconcile(db, account, engine)
+    return row

@@ -18,7 +18,6 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 import websockets
-from websockets.exceptions import ConnectionClosed
 
 from .config import MarketConfig
 from .models import Candle, Ticker

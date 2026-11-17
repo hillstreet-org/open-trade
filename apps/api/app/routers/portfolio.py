@@ -31,8 +31,9 @@ from ..schemas import (
     PortfolioOut,
     PositionOut,
 )
-from ..security import CurrentUser, client_ip, require_permission
+from ..security import client_ip, require_permission
 from ..services import fx_converter, market_service
+from ..services import settings_service
 from ..services import trading as trading_svc
 from ..services.risk import RiskEngine
 
@@ -116,7 +117,8 @@ async def create_order(
     db: Session = Depends(get_db),
 ) -> OrderOut:
     account = get_account(db, user.id)
-    engine = trading_svc.load_engine(account)
+    params = settings_service.params_for(db, user.id)
+    engine = trading_svc.load_engine(account, params)
 
     try:
         price = D(str(await market_service().get_price(payload.symbol)))
@@ -126,7 +128,7 @@ async def create_order(
     ref = D(payload.limit_price) if payload.order_type == "limit" and payload.limit_price else price
     notional = q2(D(payload.quantity) * ref)
     open_positions = sum(1 for p in engine.portfolio.positions.values() if p.is_open)
-    check = RiskEngine().pre_trade_check(
+    check = RiskEngine.from_params(params).pre_trade_check(
         equity=engine.snapshot({payload.symbol: price}).equity,
         order_notional=notional,
         open_positions=open_positions,

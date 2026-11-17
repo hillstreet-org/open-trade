@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
+import re
 from typing import Any, Mapping
 
 
@@ -56,6 +57,15 @@ class ContextPack:
     def get(self, key: str, default: Any = None) -> Any:
         fact = self.facts.get(key)
         return fact.value if fact is not None else default
+
+    def has(self, key: str) -> bool:
+        """Whether the engine actually supplied this fact.
+
+        Templates use this to omit an optional figure entirely rather than
+        interpolate ``None`` into a sentence an operator will read.
+        """
+        fact = self.facts.get(key)
+        return fact is not None and fact.value is not None
 
     def numeric(self, key: str) -> Decimal | None:
         value = self.get(key)
@@ -152,3 +162,83 @@ def reconcile_numbers(
             )
 
     return accepted, disagreements
+
+
+#: A model asked to fill a template will happily write the literal string
+#: ``None`` (or ``null``/``NaN``) where a fact it does not have should go.
+#: That is not a number, but it reads as one and it is not something an
+#: operator should ever see in a report. These patterns remove the whole
+#: clause that carries the placeholder rather than leaving a dangling
+#: "Sharpe , win rate %".
+_PLACEHOLDER = r"(?:None|null|NaN|undefined|N/A|n/a)"
+#: ``(None)`` / ``( null )`` - a parenthesised placeholder is dropped whole.
+_PAREN_PLACEHOLDER_RE = re.compile(r"\s*\(\s*" + _PLACEHOLDER + r"\s*\)", re.IGNORECASE)
+#: ``(None PHP at None PHP/USDT)`` - a parenthetical that carries a placeholder
+#: and no real digit is noise; drop the whole group.
+_PAREN_NOISY_RE = re.compile(
+    r"\s*\((?=[^)]*" + _PLACEHOLDER + r")(?![^)]*\d)[^)]*\)", re.IGNORECASE
+)
+#: ``None%`` / ``None PHP`` - a placeholder with a unit glued on.
+_PLACEHOLDER_UNIT_RE = re.compile(
+    r"\b" + _PLACEHOLDER + r"\s*(?:%|[A-Z]{2,6}(?:/[A-Z]{2,6})?)?", re.IGNORECASE
+)
+#: ``Sharpe ratio: None`` - a label whose only value is a placeholder is
+#: dropped with its label, up to the next clause delimiter.
+_LABEL_PLACEHOLDER_RE = re.compile(
+    r"(?:^|(?<=[.;,]))\s*[A-Za-z][A-Za-z0-9 _/%-]{0,40}?\s*[:=]\s*"
+    + _PLACEHOLDER
+    + r"\s*[.;,]?",
+    re.IGNORECASE,
+)
+#: ``the win rate is None`` - a copula clause whose value is a placeholder.
+_COPULA_PLACEHOLDER_RE = re.compile(
+    r"(?:^|(?<=[.;,]))\s*(?:and|but|or)?\s*[A-Za-z][A-Za-z0-9 _/%-]{0,60}?\s+"
+    r"(?:is|are|was|were|remains?)\s+"
+    + _PLACEHOLDER
+    + r"\b\s*[.;,]?",
+    re.IGNORECASE,
+)
+#: ``volatility None`` - a label followed by a bare placeholder, no colon.
+_LABEL_SPACE_PLACEHOLDER_RE = re.compile(
+    r"(?:^|(?<=[.;,]))\s*[A-Za-z][A-Za-z0-9 _/%-]{0,40}?\s+"
+    + _PLACEHOLDER
+    + r"\b\s*[.;,]?",
+    re.IGNORECASE,
+)
+#: Any placeholder left over, standing on its own.
+_BARE_PLACEHOLDER_RE = re.compile(r"\b" + _PLACEHOLDER + r"\b", re.IGNORECASE)
+
+
+def strip_placeholders(text: str) -> str:
+    """Remove ``None``/``null``/``NaN`` artefacts from model prose.
+
+    A missing fact must read as *absent*, not as the word "None". Parenthesised
+    placeholders and ``label: None`` pairs are dropped whole; any remaining bare
+    placeholder is removed in place. Numbers adjacent to a placeholder are never
+    touched - ``10500.00 USD (None)`` becomes ``10500.00 USD``, not ``10500``.
+    """
+    if not text:
+        return text
+    cleaned = _PAREN_PLACEHOLDER_RE.sub("", text)
+    cleaned = _PAREN_NOISY_RE.sub("", cleaned)
+    cleaned = _COPULA_PLACEHOLDER_RE.sub(" ", cleaned)
+    cleaned = _LABEL_PLACEHOLDER_RE.sub(" ", cleaned)
+    cleaned = _LABEL_SPACE_PLACEHOLDER_RE.sub(" ", cleaned)
+    cleaned = _PLACEHOLDER_UNIT_RE.sub("", cleaned)
+    cleaned = re.sub(r"\s+([,.;:])", r"\1", cleaned)
+    cleaned = re.sub(r"([,;:])\s*([,.;:])", r"\2", cleaned)
+    # An orphaned unit left behind by a removed placeholder ("... . %.").
+    cleaned = re.sub(r"(?:^|(?<=[.;,]))\s*%+\s*(?=[.;,]|$)", "", cleaned)
+    # A removed placeholder can leave a sentence ending in a copula or a
+    # conjunction ("... and the win rate is."). Drop that dangling tail.
+    cleaned = re.sub(
+        r"(?:\s+(?:and|or|but|with|is|was|are|were|of|at|to|the|a|an|"
+        r"ratio|rate|value|level|figure))+\.?\s*$",
+        ".",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    cleaned = re.sub(r"\.{2,}", ".", cleaned)
+    cleaned = re.sub(r"\s+([,.;:])", r"\1", cleaned)
+    return cleaned

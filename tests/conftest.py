@@ -31,9 +31,18 @@ os.environ.setdefault("OPEN_TRADE_ENVIRONMENT", "test")
 os.environ["OPEN_TRADE_DATABASE_URL"] = f"sqlite+pysqlite:///{_TMP_ROOT / 'qa.db'}"
 os.environ["OPEN_TRADE_STATE_DIR"] = str(_TMP_ROOT / "state")
 os.environ["OPEN_TRADE_SCHEDULER_ENABLED"] = "false"
+# The read-only ingestion/analytics jobs must not run during tests: they would
+# call the live public endpoint and contend for the SQLite file. Their logic is
+# covered directly by unit tests instead.
+os.environ["OPEN_TRADE_ANALYTICS_JOBS_ENABLED"] = "false"
 os.environ["OPEN_TRADE_MARKET_ENABLE_WS"] = "false"
 os.environ["OPEN_TRADE_JWT_SECRET"] = "qa-test-secret-not-a-production-value"
 os.environ["OPEN_TRADE_LOG_LEVEL"] = "WARNING"
+# The auth limiter allows 10 attempts/minute per client. The suite registers and
+# logs in far more often than that from a single test client, so leaving it on
+# makes the whole run fail with 429s that have nothing to do with the code under
+# test. Rate limiting itself is covered by its own unit tests.
+os.environ["OPEN_TRADE_RATE_LIMIT_ENABLED"] = "false"
 
 
 # ---------------------------------------------------------------------------

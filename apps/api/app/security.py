@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from .config import settings
 from .db import get_db
-from .models import RefreshToken, User
+from .models import PersonalToken, RefreshToken, User
 
 bearer = HTTPBearer(auto_error=False)
 
@@ -89,6 +89,83 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
 
 def permissions_for(role: str) -> set[str]:
     return ROLE_PERMISSIONS.get(role, set())
+
+
+# -- personal / developer tokens --------------------------------------------
+#
+# A personal token authenticates as the user who minted it, but its authority is
+# the *intersection* of the account's role permissions and the token's own
+# scopes. The ``admin`` scope means "all in": it grants every permission the
+# account's role already has. It can never exceed the role, and the permission
+# set contains no live-trading, withdrawal, transfer or key-access entry — so no
+# token, however broad, can reach one. That absence is the guarantee.
+
+TOKEN_PREFIXES = ("ot_per_", "ot_dev_", "ot_mcp_")
+
+
+def looks_like_personal_token(raw: str) -> bool:
+    """A token is recognisable by prefix, so it is never fed to the JWT parser."""
+    return raw.startswith(TOKEN_PREFIXES)
+
+
+def _scopes_for_request(db: Session, raw: str | None) -> frozenset[str] | None:
+    """The token's scopes for this request, or ``None`` for a normal session.
+
+    Read from the database per request rather than stashed in a ContextVar: a
+    ContextVar set inside a sync dependency does not reliably propagate to the
+    next dependency in the same request (FastAPI runs them in a threadpool), so
+    the scope check would silently pass. One indexed lookup on a hashed column
+    is a fair price for a check that actually runs.
+    """
+    if not raw or not looks_like_personal_token(raw):
+        return None
+    row = db.scalar(select(PersonalToken).where(PersonalToken.token_hash == _hash_token(raw)))
+    if row is None:
+        return None
+    return frozenset(row.scopes or ())
+
+
+def effective_permissions(user: User, token_scopes: frozenset[str] | None) -> set[str]:
+    """What this caller may actually do.
+
+    A session holds everything the role grants. A token holds that same set
+    narrowed to its scopes — or, with ``admin``, the whole set again, which is
+    what "full admin control" means here: all of the account, nothing beyond it.
+    """
+    granted = permissions_for(user.role)
+    if token_scopes is None:
+        return granted
+    if "admin" in token_scopes:
+        return granted
+    return granted & set(token_scopes)
+
+
+def _user_from_personal_token(db: Session, raw: str) -> User:
+    """Resolve a personal/developer token to its owner, or refuse it.
+
+    Checked in the order that matters: revoked, then expired, then the account.
+    A revoked token must never work again, so that check comes first.
+    """
+    row = db.scalar(select(PersonalToken).where(PersonalToken.token_hash == _hash_token(raw)))
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="invalid token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if row.revoked_at is not None:
+        raise HTTPException(status_code=401, detail="this token was revoked")
+    expires = row.expires_at
+    if expires is not None:
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        if expires < datetime.now(timezone.utc):
+            raise HTTPException(status_code=401, detail="this token has expired")
+    user = db.get(User, row.user_id)
+    if user is None or not user.is_active:
+        raise HTTPException(status_code=401, detail="user not found or inactive")
+    row.last_used_at = datetime.now(timezone.utc)
+    return user
 
 
 # -- passwords --------------------------------------------------------------
@@ -185,7 +262,13 @@ def get_current_user(
             detail="authentication required",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    payload = decode_access_token(credentials.credentials)
+    raw = credentials.credentials
+    # A personal/developer token is not a JWT; routing it to the JWT parser would
+    # reject it as malformed. Both are accepted on the same header so an agent
+    # can call the API exactly as the dashboard does.
+    if looks_like_personal_token(raw):
+        return _user_from_personal_token(db, raw)
+    payload = decode_access_token(raw)
     user = db.get(User, payload.get("sub"))
     if user is None or not user.is_active:
         raise HTTPException(status_code=401, detail="user not found or inactive")
@@ -196,10 +279,22 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 
 
 def require_permission(permission: str):
-    """Dependency factory enforcing one permission."""
+    """Dependency factory enforcing one permission.
 
-    def _checker(user: CurrentUser) -> User:
-        if permission not in permissions_for(user.role):
+    The token's scopes are resolved from the same request's credentials, so a
+    token is held to the intersection of the account's role and its own scopes.
+    """
+
+    def _checker(
+        user: CurrentUser,
+        db: Session = Depends(get_db),
+        credentials: Annotated[
+            HTTPAuthorizationCredentials | None, Depends(bearer)
+        ] = None,
+    ) -> User:
+        raw = credentials.credentials if credentials else None
+        scopes = _scopes_for_request(db, raw)
+        if permission not in effective_permissions(user, scopes):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"role '{user.role}' lacks permission '{permission}'",
