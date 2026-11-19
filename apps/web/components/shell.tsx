@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AccountMenu } from "@/components/account-menu";
+import { AgentConsole } from "@/components/agent-console";
 import { NotificationBell, NotificationsPanel } from "@/components/notifications-panel";
 import { api, clearTokens, getToken } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -281,16 +282,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
         {renderNav()}
 
         <div className={cn("border-t border-ink-700/60 p-3", collapsed && "px-1.5")}>
-          {!collapsed && (
-            <div className="mb-2 rounded-lg bg-warn/5 px-2.5 py-2">
-              <p className="text-2xs font-semibold uppercase tracking-wide text-warn">
-                Paper trading
-              </p>
-              <p className="mt-0.5 text-2xs leading-relaxed text-slate-500">
-                Virtual capital only. No real funds, no live orders.
-              </p>
-            </div>
-          )}
           <div
             className={cn(
               "flex items-center gap-2",
@@ -384,6 +375,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
         <main className="min-w-0 flex-1 p-4 lg:p-6">{children}</main>
       </div>
+
+      {/* Floating agent console: a support-style bubble that opens a panel
+          where the user types natural language and the agent acts on the app. */}
+      <AgentConsole />
     </div>
   );
 }

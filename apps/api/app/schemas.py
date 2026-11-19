@@ -484,6 +484,9 @@ class IntegrationOut(ORMModel):
     enabled: bool
     last_sync_at: datetime | None
     last_error: str | None
+    #: Present only while a connector is at ``pending_oauth``: the URL the user
+    #: must visit to finish the handshake. Never a credential.
+    authorize_url: str | None = None
 
 
 class IntegrationUpdate(BaseModel):

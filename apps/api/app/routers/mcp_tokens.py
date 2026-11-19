@@ -9,7 +9,7 @@ Two things an external agent needs to work with this platform:
   stored; the plaintext is shown once at creation.
 
 The scope catalogue is the safety boundary. It contains no scope that could
-place a live order, move funds, or reach an exchange private key — so a token
+place a live order, move funds, or reach an exchange private key - so a token
 cannot be minted with more power than the platform itself has.
 """
 
@@ -36,8 +36,8 @@ router = APIRouter(prefix="/integrations", tags=["integrations"])
 #
 # ``admin`` is the "all in" scope: it grants every permission the account's role
 # already has, so a token can drive the whole platform exactly as its owner can.
-# It is still bounded by the role — and the role permission set contains no
-# live-trading, withdrawal, transfer or key-access entry — so even a full-admin
+# It is still bounded by the role - and the role permission set contains no
+# live-trading, withdrawal, transfer or key-access entry - so even a full-admin
 # token cannot place a live order or move funds.
 SCOPES: list[dict] = [
     {
@@ -71,6 +71,10 @@ SCOPES: list[dict] = [
     {"id": "integrations:write", "label": "Manage integrations", "description": "Add MCP servers, mint and revoke tokens."},
     {"id": "settings:read", "label": "Read settings", "description": "Simulation and risk settings."},
     {"id": "settings:write", "label": "Change settings", "description": "Edit simulation and risk settings."},
+    {"id": "audit:read", "label": "Read the audit log", "description": "The append-only audit trail and reconciliation."},
+    {"id": "users:admin", "label": "Administer users", "description": "Invite users and manage accounts."},
+    {"id": "profile:read", "label": "Read the profile", "description": "The account's own profile and sessions."},
+    {"id": "profile:write", "label": "Edit the profile", "description": "Change the account's own profile and password."},
 ]
 SCOPE_IDS = {s["id"] for s in SCOPES}
 
@@ -150,7 +154,7 @@ def list_mcp(
             "endpoint_url": r.endpoint_url,
             "direction": r.direction,
             "auth_type": r.auth_type,
-            # The reference name only — never the secret.
+            # The reference name only - never the secret.
             "has_credential": bool(r.auth_secret_ref),
             "tools": r.tools or [],
             "enabled": r.enabled,
@@ -278,7 +282,7 @@ def token_scopes(user=Depends(require_permission("integrations:read"))) -> dict:
         "note": (
             "No token can be issued with a scope that does not appear above. "
             "The 'admin' scope grants every permission the account's role holds "
-            "and nothing beyond it — no token can place a live order or move funds."
+            "and nothing beyond it - no token can place a live order or move funds."
         ),
     }
 

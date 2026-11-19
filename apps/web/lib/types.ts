@@ -310,6 +310,8 @@ export interface Integration {
   enabled: boolean;
   last_sync_at: string | null;
   last_error: string | null;
+  /** Present only while a connector is at `pending_oauth`. */
+  authorize_url?: string | null;
 }
 
 export interface Setting {
