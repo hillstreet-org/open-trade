@@ -76,7 +76,10 @@ jobs:
             // for a commit whose only results are check runs, so the previous
             // gate passed silently without verifying anything.
             const sha = context.sha;
-            const { data } = await github.rest.checks.listCheckRunsForRef({
+            // Octokit exposes this endpoint as checks.listForRef
+            // (GET /repos/{owner}/{repo}/commits/{ref}/check-runs).
+            // `listCheckRunsForRef` does not exist and threw a TypeError.
+            const { data } = await github.rest.checks.listForRef({
               owner: context.repo.owner,
               repo: context.repo.repo,
               ref: sha,
