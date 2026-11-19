@@ -107,17 +107,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Railway's CLI rejects a workspace token (rlwy_wksp_...) with
+      # "Invalid RAILWAY_TOKEN"; the public GraphQL API accepts it. Both
+      # .github/scripts/railway_deploy.py and railway_point_tag.py talk to the
+      # API for exactly that reason. This step used to run `railway up`, which
+      # would have failed on the first published release.
       - name: Deploy to Railway (production)
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
-          RAILWAY_SERVICE: ${{ vars.RAILWAY_PRODUCTION_SERVICE }}
+          RAILWAY_ENVIRONMENT_ID: ${{ vars.RAILWAY_ENVIRONMENT_ID }}
+          SVC_API: ${{ vars.RAILWAY_SERVICE_API_ID }}
+          SVC_WORKER: ${{ vars.RAILWAY_SERVICE_WORKER_ID }}
+          SVC_WEB: ${{ vars.RAILWAY_SERVICE_WEB_ID }}
+          TARGET_TAG: ${{ needs.preflight.outputs.version }}
+          TARGET_REPO: hillstreet/open-trade
         run: |
           if [ -z "$RAILWAY_TOKEN" ]; then
             echo "::error::RAILWAY_TOKEN is not configured."
             exit 1
           fi
-          npm i -g @railway/cli
-          railway up --service "$RAILWAY_SERVICE" --environment production --detach
+          python3 .github/scripts/railway_point_tag.py
 
       - name: Verify production health
         env:
@@ -127,8 +136,12 @@ jobs:
             echo "::warning::PRODUCTION_API_URL is not set; skipping the health check."
             exit 0
           fi
+          # PUBLIC_API_URL already ends in /api/v1 in this repo; normalise
+          # either form so the path is never doubled.
+          API="${PRODUCTION_API_URL%/}"
+          case "$API" in */api/v1) ;; *) API="$API/api/v1";; esac
           for i in $(seq 1 20); do
-            if curl -fsS "$PRODUCTION_API_URL/api/v1/health" > health.json; then
+            if curl -fsS "$API/health" > health.json; then
               cat health.json
               python -c "import json,sys; d=json.load(open('health.json')); sys.exit(0 if d.get('status')=='ok' else 1)"
               echo "Production health OK"
