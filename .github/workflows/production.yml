@@ -132,6 +132,7 @@ jobs:
         env:
           PRODUCTION_API_URL: ${{ vars.PRODUCTION_API_URL }}
         run: |
+          set -euo pipefail
           if [ -z "$PRODUCTION_API_URL" ]; then
             echo "::warning::PRODUCTION_API_URL is not set; skipping the health check."
             exit 0
@@ -143,9 +144,15 @@ jobs:
           for i in $(seq 1 20); do
             if curl -fsS "$API/health" > health.json; then
               cat health.json
-              python -c "import json,sys; d=json.load(open('health.json')); sys.exit(0 if d.get('status')=='ok' else 1)"
-              echo "Production health OK"
-              exit 0
+              # The probe must GATE on the payload, not just on HTTP 200:
+              # /health answers 200 even when status is "degraded". The old
+              # form ran python as a bare command, so its non-zero exit was
+              # ignored and the step reported success on a degraded service.
+              if python -c "import json,sys; d=json.load(open('health.json')); sys.exit(0 if d.get('status')=='ok' else 1)"; then
+                echo "Production health OK"
+                exit 0
+              fi
+              echo "health not ok yet"
             fi
             echo "waiting for production ($i/20)..."
             sleep 15

@@ -245,15 +245,23 @@ jobs:
           for i in $(seq 1 30); do
             if curl -fsS "${API}/health" -o health.json 2>/dev/null; then
               cat health.json
-              python3 -c "
+              # The probe must GATE on the payload, not just on HTTP 200:
+              # /health answers 200 even when status is "degraded". The old
+              # form was `python3 -c "..." x| { ...; continue; }` — `x|` is not
+              # `||`, so bash built a pipeline into a brace group and the
+              # `continue` was a fatal error outside a loop. The step then
+              # printed "Health OK" and exited 0 whatever the payload said.
+              if python3 -c "
           import json, sys
           d = json.load(open('health.json'))
           ok = d.get('status') == 'ok' and d.get('database', {}).get('ok') is True
           print('health ok:', ok)
           sys.exit(0 if ok else 1)
-          " x| { echo 'waiting: health not ok yet'; sleep 10; continue; }
-              echo "Health OK"
-              exit 0
+          "; then
+                echo "Health OK"
+                exit 0
+              fi
+              echo "waiting: health not ok yet"
             fi
             echo "waiting for API ($i/30)..."
             sleep 10
