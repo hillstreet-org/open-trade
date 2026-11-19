@@ -133,7 +133,7 @@ jobs:
         run: npm run lint --if-present
 
       - name: Typecheck
-        run: nxp tsc --noEmit
+        run: npx tsc --noEmit
 
       - name: Build
         run: npm run build
