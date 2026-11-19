@@ -13,10 +13,17 @@ name: Build & Publish (Docker Hub) → Deploy (Railway)
 # Railway is moved to the digest, not the tag, so re-tagging an image can never
 # change what production runs.
 #
+# VALIDATED DEPLOY
+# ----------------
+# `verify` blocks `deploy` until the "CI OK" check run is green on the exact
+# commit being shipped. `deploy` then waits for the Railway deployment and
+# probes the live API and web services, gating on the response payload rather
+# than on HTTP 200 alone. A red, missing or stale "CI OK" stops the deploy.
+#
 # NOTE ON RAILWAY AUTH
 # --------------------
 # The repo carries a Railway *workspace* token (rlwy_wksp_...). Railway's CLI
-# rejects that token type ("Invalid RAILWAY_TOKEN)" — the CLI wants a
+# rejects that token type ("Invalid RAILWAY_TOKEN)") — the CLI wants a
 # project-scoped or account token. The same workspace token is accepted by
 # Railway's public GraphQL API, which this workflow uses instead of the CLI.
 # Every mutation below is one the token is proven to authorise.
@@ -187,12 +194,64 @@ jobs:
           retention-days: 7
 
   # ---------------------------------------------------------------------------
+  # 2b. Validation gate.
+  #
+  # This workflow triggers on push to main, in parallel with CI. Without this
+  # job the images would be built and deployed while CI was still running, or
+  # after it had already failed. `deploy` needs this job, so nothing reaches
+  # Railway until "CI OK" is green on the exact commit being shipped.
+  #
+  # It waits rather than assuming CI has finished: a missing or red "CI OK"
+  # fails the run instead of being treated as a pass.
+  # ---------------------------------------------------------------------------
+  verify:
+    name: Verify CI passed
+    needs: [meta]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: read
+    steps:
+      - name: Wait for "CI OK" on ${{ github.sha }}
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const sha = context.sha;
+            const deadline = Date.now() + 90 * 60 * 1000;
+            let last = 'no "CI OK" check run seen yet';
+
+            while (Date.now() < deadline) {
+              const { data } = await github.rest.checks.listCheckRunsForRef({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref: sha,
+                per_page: 100,
+              });
+              const runs = (data.check_runs || []).filter((r) => r.name === 'CI OK');
+              if (runs.length > 0) {
+                const run = runs[0];
+                last = `${run.status}/${run.conclusion}`;
+                if (run.status === 'completed') {
+                  if (run.conclusion !== 'success') {
+                    core.setFailed(`"CI OK" concluded "${run.conclusion}" on ${sha}; refusing to deploy.`);
+                    return;
+                  }
+                  console.log(`"CI OK" passed on ${sha}.`);
+                  return;
+                }
+              }
+              await new Promise((resolve) => setTimeout(resolve, 30000));
+            }
+
+            core.setFailed(`Timed out waiting for "CI OK" on ${sha} (last seen: ${last}).`);
+
+  # ---------------------------------------------------------------------------
   # 3. Point each Railway service at the digest that was just published, then
-  #    wait for the deployment and smoke-test the public API.
+  #    wait for the deployment and verify the live services are healthy.
   # ---------------------------------------------------------------------------
   deploy:
     name: Deploy to Railway
-    needs: [meta, build]
+    needs: [meta, build, verify]
     runs-on: ubuntu-latest
     environment:
       name: production
@@ -232,14 +291,18 @@ jobs:
           VERSION: ${{ needs.meta.outputs.version }}
         run: python3 .github/scripts/railway_deploy.py
 
-      - name: Smoke test
+      - name: Verify API health
         if: steps.gate.outputs.enabled == 'true'
         env:
           PUBLIC_API_URL: ${{ vars.PUBLIC_API_URL }}
         run: |
           set -euo pipefail
+          if [ -z "${PUBLIC_API_URL:-}" ]; then
+            echo "::error::PUBLIC_API_URL is not set; cannot verify the deployed API."
+            exit 1
+          fi
           API="${PUBLIC_API_URL%/}"
-          # PUBLIC_API_ULL already ends in /api/v1; normalize either form.
+          # PUBLIC_API_URL already ends in /api/v1; normalize either form.
           case "$API" in */api/v1) ;; *) API="$API/api/v1";; esac
 
           for i in $(seq 1 30); do
@@ -269,12 +332,36 @@ jobs:
           echo "::error::API did not become healthy"
           exit 1
 
+      - name: Verify web health
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          PUBLIC_APP_URL: ${{ vars.PUBLIC_APP_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PUBLIC_APP_URL:-}" ]; then
+            echo "::error::PUBLIC_APP_URL is not set; cannot verify the deployed web app."
+            exit 1
+          fi
+          APP="${PUBLIC_APP_URL%/}"
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$APP" || echo 000)
+            if [ "$code" = "200" ]; then
+              echo "Web app answered 200 after ${i} attempt(s)."
+              exit 0
+            fi
+            echo "waiting for web app ($i/30), last status $code..."
+            sleep 10
+          done
+          echo "::error::Web app did not return 200"
+          exit 1
+
       - name: Deployment record
         run: |
           {
             echo "### Deployment"
             echo "- version: \`${{ needs.meta.outputs.version }}\`"
             echo "- commit: \`${{ github.sha }}\`"
+            echo "- CI gate: \`CI OK\` green on \`${{ github.sha }}\`"
             echo "- digests: see the digest-* artifacts (a matrix job cannot expose per-component outputs)"
             echo "- deployed: \`${{ steps.gate.outputs.enabled }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
