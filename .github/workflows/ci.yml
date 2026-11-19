@@ -226,7 +226,11 @@ jobs:
           load: true
           tags: open-trade-api:ci-${{ github.sha }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # A failed cache EXPORT must not fail the build: the image itself is
+          # already built and loaded at this point. Without ignore-error a
+          # transient GHA cache fault ("error writing layer blob: not_found")
+          # turns a green image build red.
+          cache-to: type=gha,mode=max,ignore-error=true
 
   # ---------------------------------------------------------------------------
   # Container start smoke test
