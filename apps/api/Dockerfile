@@ -9,9 +9,17 @@
 
 FROM python:3.15-slim AS base
 
+# The publishing workflows pass APP_VERSION / GIT_SHA as build-args. Without
+# these ARG/ENV lines the build-arg was silently dropped and the image could
+# not report which release it was: /api/v1/health always said 0.1.0.
+ARG APP_VERSION=0.1.0
+ARG GIT_SHA=""
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1
+    PIP_NO_CACHE_DIR=1 \
+    APP_VERSION=${APP_VERSION} \
+    GIT_SHA=${GIT_SHA}
 
 WORKDIR /app
 
