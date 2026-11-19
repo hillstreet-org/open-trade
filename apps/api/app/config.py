@@ -210,6 +210,14 @@ class Settings(BaseSettings):
     oauth_state_ttl_seconds: int = 600
 
     # -- MFA ---------------------------------------------------------------
+    # Whether a password login must be completed with a second factor.
+    #
+    # Off by default: the owner has not enrolled an authenticator yet, so a
+    # challenge at sign-in would leave every account at a prompt nobody can
+    # answer. Enrollment, /mfa/verify, recovery codes and /mfa/disable all keep
+    # working while this is off -- only the login-time challenge is skipped.
+    # Set OPEN_TRADE_MFA_LOGIN_CHALLENGE_ENABLED=true to require the code again.
+    mfa_login_challenge_enabled: bool = False
     totp_issuer: str = "Open Trade"
     totp_digits: int = 6
     totp_interval_seconds: int = 30

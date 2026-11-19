@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, KeyRound, Mail } from "lucide-react";
+import { AlertTriangle, Mail } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { api, setTokens } from "@/lib/api";
@@ -44,9 +44,6 @@ function LoginInner() {
   const [busy, setBusy] = useState(false);
 
   const [oauth, setOauth] = useState<OAuthProvider[]>([]);
-  const [mfaToken, setMfaToken] = useState<string | null>(null);
-  const [mfaCode, setMfaCode] = useState("");
-  const [enrollmentRequired, setEnrollmentRequired] = useState(false);
 
   // -- OAuth providers -----------------------------------------------------
   useEffect(() => {
@@ -64,13 +61,13 @@ function LoginInner() {
       try {
         const res = await api.oauthCallback({ provider, code, state });
         if (isChallenge(res)) {
-          setMfaToken(res.mfa_token);
-          setEnrollmentRequired(res.enrollment_required);
-          setInfo(res.detail);
-        } else {
-          setTokens(res.access_token, res.refresh_token);
-          router.replace("/market");
+          setError(
+            "This deployment still requires a two-factor code, which this page no longer asks for. Contact the administrator.",
+          );
+          return;
         }
+        setTokens(res.access_token, res.refresh_token);
+        router.replace("/market");
       } catch (err) {
         setError(err instanceof Error ? err.message : "OAuth sign-in failed");
       } finally {
@@ -147,31 +144,15 @@ function LoginInner() {
       }
       const res = await api.login({ email, password });
       if (isChallenge(res)) {
-        setMfaToken(res.mfa_token);
-        setEnrollmentRequired(res.enrollment_required);
-        setInfo(res.detail);
+        setError(
+          "This deployment still requires a two-factor code, which this page no longer asks for. Contact the administrator.",
+        );
         return;
       }
       setTokens(res.access_token, res.refresh_token);
       router.replace("/market");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function submitMfa(e: React.FormEvent) {
-    e.preventDefault();
-    if (!mfaToken) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await api.mfaVerify(mfaToken, mfaCode.trim());
-      setTokens(res.access_token, res.refresh_token);
-      router.replace(enrollmentRequired ? "/settings/profile" : "/market");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Invalid code");
     } finally {
       setBusy(false);
     }
@@ -190,48 +171,6 @@ function LoginInner() {
         </div>
 
         <div className="panel p-5">
-          {mfaToken ? (
-            <form onSubmit={submitMfa} className="space-y-3">
-              <div className="flex items-center gap-2">
-                <KeyRound className="h-4 w-4 text-accent" />
-                <h2 className="text-sm font-semibold text-slate-100">
-                  {enrollmentRequired ? "Enrollment required" : "Two-factor code"}
-                </h2>
-              </div>
-              {info && <p className="text-2xs leading-relaxed text-slate-500">{info}</p>}
-              <div>
-                <label className="label mb-1 block">Authenticator or recovery code</label>
-                <input
-                  className="input num"
-                  autoFocus
-                  required
-                  value={mfaCode}
-                  onChange={(e) => setMfaCode(e.target.value)}
-                  placeholder="123456"
-                />
-              </div>
-              {error && (
-                <p className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
-                  {error}
-                </p>
-              )}
-              <button className="btn btn-primary w-full" type="submit" disabled={busy}>
-                {busy ? "Verifying…" : "Continue"}
-              </button>
-              <button
-                className="w-full text-2xs text-slate-500 hover:text-slate-300"
-                type="button"
-                onClick={() => {
-                  setMfaToken(null);
-                  setMfaCode("");
-                  setError(null);
-                  setInfo(null);
-                }}
-              >
-                Back to sign in
-              </button>
-            </form>
-          ) : (
             <>
               <div className="mb-4 flex rounded-lg border border-ink-700 p-0.5">
                 {(["login", "register", "redeem"] as const).map((m) => (
@@ -394,7 +333,6 @@ function LoginInner() {
                 </p>
               )}
             </>
-          )}
         </div>
 
         <p className="mt-4 text-center text-2xs leading-relaxed text-slate-600">

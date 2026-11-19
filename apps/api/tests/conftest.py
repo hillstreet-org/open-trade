@@ -30,6 +30,12 @@ os.environ["OPEN_TRADE_LOG_LEVEL"] = "WARNING"
 # suite must never depend on a vendor being reachable (or on its latency).
 os.environ["OPEN_TRADE_FX_PROVIDER"] = "static"
 os.environ["OPEN_TRADE_FX_REFRESH_INTERVAL_SECONDS"] = "0"
+# The login-time second factor is off by default in production (the owner has
+# not enrolled an authenticator yet). The suite turns it on so the whole
+# challenge path -- enrollment, /mfa/verify, recovery codes, the admin lockout
+# guard -- stays under test. Tests that assert the default switch it back off
+# with the ``challenge_disabled`` fixture.
+os.environ["OPEN_TRADE_MFA_LOGIN_CHALLENGE_ENABLED"] = "true"
 
 
 class FakeMarket:
