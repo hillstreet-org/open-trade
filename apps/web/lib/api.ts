@@ -115,7 +115,23 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   };
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const res = await fetch(`${BASE}${path}`, { ...init, headers, cache: "no-store" });
+  // A network-level failure (the API origin unreachable, a blocked CORS
+  // preflight, DNS/TLS trouble) makes `fetch` reject with a bare TypeError
+  // whose message is the unhelpful "Failed to fetch". Surface what actually
+  // happened and where, so the Integrations page can say something a person
+  // can act on instead of echoing the browser's wording.
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}${path}`, { ...init, headers, cache: "no-store" });
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    throw new ApiError(
+      0,
+      `Cannot reach the Open Trade API at ${BASE} (${reason}). ` +
+        "The request never got a response — check that the API is up and that this " +
+        "origin is allowed by its CORS configuration.",
+    );
+  }
   if (res.status === 401 && typeof window !== "undefined") {
     clearTokens();
     if (!window.location.pathname.startsWith("/login")) window.location.href = "/login";
@@ -248,6 +264,19 @@ export const api = {
     get<{ provider: string; display_name: string; description: string }[]>("/integrations/catalog"),
   integrations: () => get<Integration[]>("/integrations"),
   connectIntegration: (provider: string) => post<Integration>(`/integrations/${provider}/connect`),
+  authorizeIntegration: (provider: string) =>
+    get<{ provider: string; authorize_url: string; redirect_uri: string; state: string }>(
+      `/integrations/${provider}/authorize`,
+    ),
+  completeIntegration: (provider: string, code: string, state: string) =>
+    post<Integration>(
+      `/integrations/${provider}/callback?code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`,
+    ),
+  syncIntegration: (id: string) => post<Integration>(`/integrations/${id}/sync`),
+  probeIntegration: (id: string) =>
+    post<{ provider: string; status: string; ok: boolean; tools?: string[]; error?: string }>(
+      `/integrations/${id}/probe`,
+    ),
   updateIntegration: (id: string, body: { enabled?: boolean; display_name?: string }) =>
     patch<Integration>(`/integrations/${id}`, body),
   disconnectIntegration: (id: string) => del<void>(`/integrations/${id}`),
