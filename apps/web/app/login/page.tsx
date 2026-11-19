@@ -24,12 +24,6 @@ function GithubMark({ className }: { className?: string }) {
   );
 }
 
-/**
- * The sign-in page no longer asks for a second factor, so a challenge response
- * is a deployment misconfiguration rather than something to render. Narrowing
- * here keeps the type honest and surfaces the problem instead of storing an
- * undefined token.
- */
 function isChallenge(res: TokenResponse | MFAChallenge): res is MFAChallenge {
   return (res as MFAChallenge).mfa_required === true;
 }
@@ -177,166 +171,168 @@ function LoginInner() {
         </div>
 
         <div className="panel p-5">
-          <div className="mb-4 flex rounded-lg border border-ink-700 p-0.5">
-            {(["login", "register", "redeem"] as const).map((m) => (
-              <button
-                key={m}
-                onClick={() => {
-                  setMode(m);
-                  setError(null);
-                  setInfo(null);
-                }}
-                className={`flex-1 rounded-md px-2 py-1.5 text-2xs font-medium transition ${
-                  mode === m ? "bg-ink-700 text-slate-100" : "text-slate-500 hover:text-slate-300"
-                }`}
-              >
-                {m === "login" ? "Sign in" : m === "register" ? "Create" : "Invite"}
-              </button>
-            ))}
-          </div>
-
-          <form onSubmit={submit} className="space-y-3">
-            {mode === "register" && (
-              <div>
-                <label className="label mb-1 block">Display name</label>
-                <input
-                  className="input"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Trader"
-                />
-              </div>
-            )}
-
-            {mode === "redeem" ? (
-              <>
-                <div>
-                  <label className="label mb-1 block">Invite token</label>
-                  <input
-                    className="input num"
-                    required
-                    value={inviteToken}
-                    onChange={(e) => setInviteToken(e.target.value)}
-                    placeholder="Paste the token from your administrator"
-                  />
-                </div>
-                <div>
-                  <label className="label mb-1 block">Choose a password</label>
-                  <input
-                    className="input"
-                    type="password"
-                    required
-                    minLength={12}
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="At least 12 characters"
-                  />
-                  <p className="mt-1 text-2xs text-slate-600">
-                    No password is ever set for you by an administrator — you choose it here.
-                  </p>
-                </div>
-              </>
-            ) : (
-              <>
-                <div>
-                  <label className="label mb-1 block">Email</label>
-                  <input
-                    className="input"
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@example.com"
-                  />
-                </div>
-                <div>
-                  <label className="label mb-1 block">Password</label>
-                  <input
-                    className="input"
-                    type="password"
-                    required
-                    minLength={8}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="At least 8 characters"
-                  />
-                </div>
-              </>
-            )}
-
-            {mode === "register" && (
-              <div>
-                <label className="label mb-1 block">Initial virtual capital (PHP)</label>
-                <input
-                  className="input num"
-                  type="number"
-                  min="1"
-                  step="1"
-                  value={capital}
-                  onChange={(e) => setCapital(e.target.value)}
-                />
-                <p className="mt-1 text-2xs text-slate-600">
-                  Defaults to ₱500. Converted to USDT at a recorded FX rate.
-                </p>
-              </div>
-            )}
-
-            {error && (
-              <p className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
-                {error}
-              </p>
-            )}
-            {info && (
-              <p className="rounded-lg border border-accent/30 bg-accent/10 px-3 py-2 text-xs text-accent">
-                {info}
-              </p>
-            )}
-
-            <button className="btn btn-primary w-full" disabled={busy} type="submit">
-              {busy
-                ? "Working…"
-                : mode === "login"
-                  ? "Sign in"
-                  : mode === "register"
-                    ? "Create simulated account"
-                    : "Set password"}
-            </button>
-          </form>
-
-          {mode === "login" && configuredOAuth.length > 0 && (
             <>
-              <div className="my-4 flex items-center gap-2">
-                <span className="h-px flex-1 bg-ink-700" />
-                <span className="text-2xs uppercase tracking-wide text-slate-600">or</span>
-                <span className="h-px flex-1 bg-ink-700" />
-              </div>
-              <div className="space-y-2">
-                {configuredOAuth.map((p) => (
+              <div className="mb-4 flex rounded-lg border border-ink-700 p-0.5">
+                {(["login", "register", "redeem"] as const).map((m) => (
                   <button
-                    key={p.provider}
-                    className="btn w-full"
-                    disabled={busy}
-                    onClick={() => void startOAuth(p.provider)}
+                    key={m}
+                    onClick={() => {
+                      setMode(m);
+                      setError(null);
+                      setInfo(null);
+                    }}
+                    className={`flex-1 rounded-md px-2 py-1.5 text-2xs font-medium transition ${
+                      mode === m ? "bg-ink-700 text-slate-100" : "text-slate-500 hover:text-slate-300"
+                    }`}
                   >
-                    {p.provider === "github" ? (
-                      <GithubMark className="h-3.5 w-3.5" />
-                    ) : (
-                      <Mail className="h-3.5 w-3.5" />
-                    )}
-                    Continue with {p.display_name}
+                    {m === "login" ? "Sign in" : m === "register" ? "Create" : "Invite"}
                   </button>
                 ))}
               </div>
-            </>
-          )}
 
-          {mode === "login" && configuredOAuth.length === 0 && (
-            <p className="mt-3 flex items-start gap-1.5 text-2xs leading-relaxed text-slate-600">
-              <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
-              Google and GitHub sign-in are not configured on this deployment. Password sign-in
-              works as normal.
-            </p>
-          )}
+              <form onSubmit={submit} className="space-y-3">
+                {mode === "register" && (
+                  <div>
+                    <label className="label mb-1 block">Display name</label>
+                    <input
+                      className="input"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="Trader"
+                    />
+                  </div>
+                )}
+
+                {mode === "redeem" ? (
+                  <>
+                    <div>
+                      <label className="label mb-1 block">Invite token</label>
+                      <input
+                        className="input num"
+                        required
+                        value={inviteToken}
+                        onChange={(e) => setInviteToken(e.target.value)}
+                        placeholder="Paste the token from your administrator"
+                      />
+                    </div>
+                    <div>
+                      <label className="label mb-1 block">Choose a password</label>
+                      <input
+                        className="input"
+                        type="password"
+                        required
+                        minLength={12}
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        placeholder="At least 12 characters"
+                      />
+                      <p className="mt-1 text-2xs text-slate-600">
+                        No password is ever set for you by an administrator — you choose it here.
+                      </p>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div>
+                      <label className="label mb-1 block">Email</label>
+                      <input
+                        className="input"
+                        type="email"
+                        required
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="you@example.com"
+                      />
+                    </div>
+                    <div>
+                      <label className="label mb-1 block">Password</label>
+                      <input
+                        className="input"
+                        type="password"
+                        required
+                        minLength={8}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="At least 8 characters"
+                      />
+                    </div>
+                  </>
+                )}
+
+                {mode === "register" && (
+                  <div>
+                    <label className="label mb-1 block">Initial virtual capital (PHP)</label>
+                    <input
+                      className="input num"
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={capital}
+                      onChange={(e) => setCapital(e.target.value)}
+                    />
+                    <p className="mt-1 text-2xs text-slate-600">
+                      Defaults to ₱500. Converted to USDT at a recorded FX rate.
+                    </p>
+                  </div>
+                )}
+
+                {error && (
+                  <p className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+                    {error}
+                  </p>
+                )}
+                {info && (
+                  <p className="rounded-lg border border-accent/30 bg-accent/10 px-3 py-2 text-xs text-accent">
+                    {info}
+                  </p>
+                )}
+
+                <button className="btn btn-primary w-full" disabled={busy} type="submit">
+                  {busy
+                    ? "Working…"
+                    : mode === "login"
+                      ? "Sign in"
+                      : mode === "register"
+                        ? "Create simulated account"
+                        : "Set password"}
+                </button>
+              </form>
+
+              {mode === "login" && configuredOAuth.length > 0 && (
+                <>
+                  <div className="my-4 flex items-center gap-2">
+                    <span className="h-px flex-1 bg-ink-700" />
+                    <span className="text-2xs uppercase tracking-wide text-slate-600">or</span>
+                    <span className="h-px flex-1 bg-ink-700" />
+                  </div>
+                  <div className="space-y-2">
+                    {configuredOAuth.map((p) => (
+                      <button
+                        key={p.provider}
+                        className="btn w-full"
+                        disabled={busy}
+                        onClick={() => void startOAuth(p.provider)}
+                      >
+                        {p.provider === "github" ? (
+                          <GithubMark className="h-3.5 w-3.5" />
+                        ) : (
+                          <Mail className="h-3.5 w-3.5" />
+                        )}
+                        Continue with {p.display_name}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+
+              {mode === "login" && configuredOAuth.length === 0 && (
+                <p className="mt-3 flex items-start gap-1.5 text-2xs leading-relaxed text-slate-600">
+                  <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+                  Google and GitHub sign-in are not configured on this deployment. Password sign-in
+                  works as normal.
+                </p>
+              )}
+            </>
         </div>
 
         <p className="mt-4 text-center text-2xs leading-relaxed text-slate-600">
