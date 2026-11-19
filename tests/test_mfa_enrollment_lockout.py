@@ -25,6 +25,29 @@ from app.mfa import issue_mfa_challenge
 PASSWORD = "lockout-admin-pass-1"
 
 
+@pytest.fixture(autouse=True)
+def _challenge_on(monkeypatch):
+    """Run this module with the login-time challenge enabled.
+
+    The challenge is off by default in production because the owner has not
+    enrolled an authenticator yet. Every test here except the three at the
+    bottom is about the challenge itself, so it is switched on for the module
+    rather than the assertions being deleted. The tests that assert the
+    *default* behaviour override it with ``challenge_disabled``.
+    """
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "mfa_login_challenge_enabled", True)
+
+
+@pytest.fixture()
+def challenge_disabled(monkeypatch):
+    """Force the production default: no second factor at sign-in."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "mfa_login_challenge_enabled", False)
+
+
 @pytest.fixture()
 def unenrolled_admin(client, state_dir):
     """An admin who must use MFA but has not enrolled yet."""
@@ -170,3 +193,70 @@ def _user(ref):
         return db.get(User, ref["id"])
     finally:
         db.close()
+
+
+# -- the default: no second factor at sign-in -------------------------------
+
+
+def test_default_login_issues_a_session_without_a_code(client, unenrolled_admin, challenge_disabled):
+    """With the challenge off, a password is enough to sign in.
+
+    This is the behaviour the owner asked for: the sign-in page no longer asks
+    for an authenticator or recovery code, so the API must not answer with a
+    challenge the page cannot render.
+    """
+    from app.config import settings
+
+    assert settings.mfa_login_challenge_enabled is False, (
+        "the login-time challenge must default to off"
+    )
+
+    res = _login(client)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body.get("mfa_required") is not True
+    assert body.get("access_token"), "a password login must yield a session"
+
+
+def test_enrolled_user_also_signs_in_without_a_code_by_default(client, unenrolled_admin, challenge_disabled):
+    """An account that already enrolled is not challenged while the flag is off."""
+    from app.config import settings
+
+    assert settings.mfa_login_challenge_enabled is False
+
+    token = issue_mfa_challenge(_user(unenrolled_admin))
+    enroll = client.post("/api/v1/mfa/enroll", headers={"X-MFA-Challenge": token})
+    secret = enroll.json()["secret"]
+    client.post(
+        "/api/v1/mfa/enroll/confirm",
+        headers={"X-MFA-Challenge": token},
+        json={"code": pyotp.TOTP(secret).now()},
+    )
+
+    res = _login(client)
+    assert res.status_code == 200, res.text
+    assert res.json().get("access_token"), "an enrolled user must still get a session"
+
+
+def test_enrollment_still_works_while_the_challenge_is_off(client, unenrolled_admin, challenge_disabled):
+    """Turning the challenge off must not disable enrollment itself.
+
+    The owner will set up 2FA later; the endpoints that do that have to keep
+    working in the meantime.
+    """
+    from app.config import settings
+
+    assert settings.mfa_login_challenge_enabled is False
+
+    token = issue_mfa_challenge(_user(unenrolled_admin))
+    enroll = client.post("/api/v1/mfa/enroll", headers={"X-MFA-Challenge": token})
+    assert enroll.status_code == 200, enroll.text
+    secret = enroll.json()["secret"]
+
+    confirm = client.post(
+        "/api/v1/mfa/enroll/confirm",
+        headers={"X-MFA-Challenge": token},
+        json={"code": pyotp.TOTP(secret).now()},
+    )
+    assert confirm.status_code == 200, confirm.text
+    assert confirm.json()["enrolled"] is True
