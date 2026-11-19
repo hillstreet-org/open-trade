@@ -180,11 +180,19 @@ def login(
         raise HTTPException(status_code=403, detail="account is disabled")
 
     # -- second factor -----------------------------------------------------
-    # A correct password is not a session. If MFA is enrolled the caller gets a
-    # short-lived challenge token and must complete /mfa/verify. If the role
-    # requires MFA but enrollment never happened, the caller is told to enroll
-    # and is given no session at all.
-    if user.mfa_enrolled:
+    # A correct password is not a session when the second factor is enforced:
+    # an enrolled account gets a short-lived challenge token and must complete
+    # /mfa/verify, and an MFA-mandatory account that never enrolled is told to
+    # enroll and is given no session at all.
+    #
+    # ``mfa_login_challenge_enabled`` is off by default. The owner has not
+    # enrolled an authenticator yet, so demanding a code at sign-in would stop
+    # every account at a prompt nobody can answer. With the flag off the
+    # password is the only factor at login; enrollment, /mfa/verify, recovery
+    # codes and /mfa/disable are untouched, and setting
+    # OPEN_TRADE_MFA_LOGIN_CHALLENGE_ENABLED=true restores the challenge
+    # exactly as it was.
+    if settings.mfa_login_challenge_enabled and user.mfa_enrolled:
         record_audit(
             db,
             action="auth.login",
@@ -203,7 +211,9 @@ def login(
             detail="Enter the code from your authenticator app to finish signing in.",
         )
 
-    if mfa_required_for(user.role) or user.mfa_required:
+    if settings.mfa_login_challenge_enabled and (
+        mfa_required_for(user.role) or user.mfa_required
+    ):
         record_audit(
             db,
             action="auth.login",
