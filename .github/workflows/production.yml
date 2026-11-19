@@ -20,11 +20,14 @@ concurrency:
 
 permissions:
   contents: read
-  packages: read
+  checks: read
 
 env:
-  REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}/api
+  # Images are published to Docker Hub by release.yml and docker-publish.yml.
+  # This workflow used to point at ghcr.io, which nothing has pushed to since
+  # the migration — so its "does the tag exist" preflight could never pass.
+  REGISTRY: docker.io
+  IMAGE_NAME: hillstreet/open-trade
 
 jobs:
   preflight:
@@ -48,10 +51,18 @@ jobs:
           echo "Promoting version: $VERSION"
 
       - name: Verify the image tag exists
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ${{ env.REGISTRY }} -u ${{ github.actor }} --password-stdin
-          if ! docker manifest inspect "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.v.outputs.version }}" >/dev/null 2>&1; then
-            echo "::error::Image tag ${{ steps.v.outputs.version }} does not exist in the registry."
+          set -euo pipefail
+          if [ -z "$DOCKERHUB_USERNAME" ] || [ -z "$DOCKERHUB_TOKEN" ]; then
+            echo "::error::DOCKERHUB_USERNAME / DOCKERHUB_TOKEN are not configured."
+            exit 1
+          fi
+          echo "$DOCKERHUB_TOKEN" | docker login "$REGISTRY" -u "$DOCKERHUB_USERNAME" --password-stdin
+          if ! docker manifest inspect "$REGISTRY/$IMAGE_NAME:${{ steps.v.outputs.version }}" >/dev/null 2>&1; then
+            echo "::error::Image tag ${{ steps.v.outputs.version }} does not exist in $REGISTRY/$IMAGE_NAME."
             exit 1
           fi
           echo "Image tag verified."
@@ -60,16 +71,29 @@ jobs:
         uses: actions/github-script@v9
         with:
           script: |
+            // GitHub Actions reports through the Checks API, not the legacy
+            // commit-status API. getCombinedStatusForRef returns zero statuses
+            // for a commit whose only results are check runs, so the previous
+            // gate passed silently without verifying anything.
             const sha = context.sha;
-            const { data } = await github.rest.repos.getCombinedStatusForRef({
+            const { data } = await github.rest.checks.listCheckRunsForRef({
               owner: context.repo.owner,
               repo: context.repo.repo,
               ref: sha,
+              per_page: 100,
             });
-            console.log(`Combined state for ${sha}: ${data.state}`);
-            if (data.state === 'failure' || data.state === 'error') {
-              core.setFailed(`Required checks did not pass on ${sha} (state=${data.state}).`);
+            const runs = data.check_runs || [];
+            const required = runs.filter((r) => r.name === 'CI OK');
+            if (required.length === 0) {
+              core.setFailed(`No "CI OK" check run found on ${sha}; refusing to promote an unverified commit.`);
+              return;
             }
+            const failed = required.filter((r) => r.conclusion !== 'success');
+            if (failed.length > 0) {
+              core.setFailed(`"CI OK" did not pass on ${sha}: ${failed.map((r) => r.conclusion).join(', ')}`);
+              return;
+            }
+            console.log(`"CI OK" passed on ${sha}.`);
 
   deploy-production:
     name: Deploy production
