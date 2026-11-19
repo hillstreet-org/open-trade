@@ -103,7 +103,7 @@ jobs:
     # That is the approval gate; this job cannot start until it is satisfied.
     environment:
       name: production
-      url: ${{ vars.PRODUCTION_API_URL }}
+      url: ${{ vars.PRODUCTION_APP_URL || vars.PUBLIC_APP_URL }}
     steps:
       - uses: actions/checkout@v4
 
@@ -128,14 +128,19 @@ jobs:
           fi
           python3 .github/scripts/railway_point_tag.py
 
-      - name: Verify production health
+      - name: Verify production API health
         env:
-          PRODUCTION_API_URL: ${{ vars.PRODUCTION_API_URL }}
+          PRODUCTION_API_URL: ${{ vars.PRODUCTION_API_URL || vars.PUBLIC_API_URL }}
         run: |
           set -euo pipefail
-          if [ -z "$PRODUCTION_API_URL" ]; then
-            echo "::warning::PRODUCTION_API_URL is not set; skipping the health check."
-            exit 0
+          # A missing URL used to be a warning that exited 0, which meant the
+          # only post-deploy verification could silently not run. It is now a
+          # hard failure: an unverified deploy is not a successful deploy.
+          # PRODUCTION_API_URL is preferred; PUBLIC_API_URL is the same
+          # production API and is what this repository actually defines.
+          if [ -z "${PRODUCTION_API_URL:-}" ]; then
+            echo "::error::Neither PRODUCTION_API_URL nor PUBLIC_API_URL is set; cannot verify the deployed API."
+            exit 1
           fi
           # PUBLIC_API_URL already ends in /api/v1 in this repo; normalise
           # either form so the path is never doubled.
@@ -148,8 +153,8 @@ jobs:
               # /health answers 200 even when status is "degraded". The old
               # form ran python as a bare command, so its non-zero exit was
               # ignored and the step reported success on a degraded service.
-              if python -c "import json,sys; d=json.load(open('health.json')); sys.exit(0 if d.get('status')=='ok' else 1)"; then
-                echo "Production health OK"
+              if python -c "import json,sys; d=json.load(open('health.json')); sys.exit(0 if d.get('status')=='ok' and d.get('database',{}).get('ok') is True else 1)"; then
+                echo "Production API health OK"
                 exit 0
               fi
               echo "health not ok yet"
@@ -160,6 +165,28 @@ jobs:
           echo "::error::Production did not become healthy. Rollback workflow will be triggered."
           exit 1
 
+      - name: Verify production web health
+        env:
+          PRODUCTION_APP_URL: ${{ vars.PRODUCTION_APP_URL || vars.PUBLIC_APP_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PRODUCTION_APP_URL:-}" ]; then
+            echo "::error::Neither PRODUCTION_APP_URL nor PUBLIC_APP_URL is set; cannot verify the deployed web app."
+            exit 1
+          fi
+          APP="${PRODUCTION_APP_URL%/}"
+          for i in $(seq 1 20); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$APP" || echo 000)
+            if [ "$code" = "200" ]; then
+              echo "Production web app answered 200 after ${i} attempt(s)."
+              exit 0
+            fi
+            echo "waiting for production web ($i/20), last status $code..."
+            sleep 15
+          done
+          echo "::error::Production web app did not return 200"
+          exit 1
+
       - name: Record release
         run: |
           {
@@ -167,5 +194,6 @@ jobs:
             echo
             echo "- Version: \`${{ needs.preflight.outputs.version }}\`"
             echo "- Commit: \`${{ github.sha }}\`"
+            echo "- CI gate: \`CI OK\` green on \`${{ github.sha }}\`"
             echo "- Approved and triggered by: @${{ github.actor }}"
           } >> "$GITHUB_STEP_SUMMARY"
