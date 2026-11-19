@@ -221,7 +221,11 @@ jobs:
             let last = 'no "CI OK" check run seen yet';
 
             while (Date.now() < deadline) {
-              const { data } = await github.rest.checks.listCheckRunsForRef({
+              // Octokit exposes this endpoint as checks.listForRef
+              // (GET /repos/{owner}/{repo}/commits/{ref}/check-runs).
+              // `listCheckRunsForRef` does not exist and threw a TypeError,
+              // which failed this gate on every run instead of waiting.
+              const { data } = await github.rest.checks.listForRef({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 ref: sha,
