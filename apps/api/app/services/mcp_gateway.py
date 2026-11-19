@@ -228,6 +228,17 @@ async def _tool_run_paper_cycle(db, user, args: Mapping[str, Any]) -> Any:
     }
 
 
+def _risk_checks_payload(checks: list[Any]) -> list[dict[str, Any]]:
+    """Serialise risk checks exactly as the /risk/summary route does.
+
+    ``RiskCheck`` has no ``code`` field, so reading one with ``getattr``
+    silently produced ``{"code": null, ...}`` for every check and dropped
+    ``rule`` and ``passed``. Reusing ``to_dict`` keeps the MCP tool and the
+    REST route on one shape instead of two that can drift apart.
+    """
+    return [c.to_dict() for c in checks]
+
+
 async def _tool_get_risk(db, user, args: Mapping[str, Any]) -> Any:
     """Risk summary, computed the same way the /risk/summary route does."""
     from decimal import Decimal
@@ -267,14 +278,7 @@ async def _tool_get_risk(db, user, args: Mapping[str, Any]) -> Any:
     return {
         "account_id": account.id,
         "equity": str(snap.equity),
-        "checks": [
-            {
-                "code": getattr(c, "code", None),
-                "severity": getattr(c, "severity", None),
-                "message": getattr(c, "message", None),
-            }
-            for c in checks
-        ],
+        "checks": _risk_checks_payload(checks),
         "simulated": True,
     }
 
