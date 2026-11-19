@@ -319,6 +319,7 @@ jobs:
           echo "docker=${{ needs.docker.result }}"
           echo "container-smoke=${{ needs.container-smoke.result }}"
           if [ "${{ needs.python.result }}" != "success" ] \
+            || [ "${{ needs.python-security.result }}" != "success" ] \
             || [ "${{ needs.workflows.result }}" != "success" ] \
             || [ "${{ needs.web.result }}" != "success" ] \
             || [ "${{ needs.secrets.result }}" != "success" ] \
