@@ -2,10 +2,14 @@ name: PR Validation
 
 # Validates a pull request and posts a review summary as a PR comment.
 # Read-only: this workflow never deploys and never writes to the repository.
+#
+# The `automerge` job at the bottom is the workflow that turns auto-merge on.
+# It only ever acts on a PR whose head commit carries a green "CI OK" check
+# run, so nothing merges before the full CI gate has passed.
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
     branches: [main, develop]
 
 concurrency:
@@ -99,7 +103,8 @@ jobs:
               echo "> This change is larger than usual. A human review is recommended."
             else
               echo "> Low-risk change. Eligible for automatic merge **only** when the"
-              echo "> \`automerge-approved\` label is applied by a maintainer."
+              echo "> \`automerge-approved\` label is applied by a maintainer **and** the"
+              echo "> \`CI OK\` check run is green on the head commit."
             fi
           } > summary.md
           cat summary.md
@@ -133,10 +138,22 @@ jobs:
               });
             }
 
+  # ---------------------------------------------------------------------------
   # Automatic merge is deliberately narrow: low risk AND an explicit
-  # maintainer-applied label. Everything else waits for a human.
+  # maintainer-applied label AND a green "CI OK" check run on the head commit.
+  # Everything else waits for a human.
+  #
+  # Two mechanisms, in order:
+  #   1. GitHub's native auto-merge (enablePullRequestAutoMerge). This is the
+  #      preferred path: GitHub itself holds the merge until every required
+  #      check and review is satisfied.
+  #   2. If the repository cannot use native auto-merge (it is a private repo
+  #      on a plan where the setting is unavailable), fall back to a merge that
+  #      is performed only after re-reading "CI OK" on the exact head SHA.
+  #      Nothing is merged on a red, missing or stale check.
+  # ---------------------------------------------------------------------------
   automerge:
-    name: Auto-merge (approved low-risk only)
+    name: Auto-merge (verified)
     needs: validate
     if: >
       needs.validate.outputs.risk == 'low' &&
@@ -146,10 +163,101 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      checks: read
     steps:
-      - name: Enable auto-merge (squash)
-        uses: peter-evans/enable-pull-request-automerge@v3
+      - name: Wait for "CI OK" on the PR head commit
+        id: gate
+        uses: actions/github-script@v9
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          pull-request-number: ${{ github.event.pull_request.number }}
-          merge-method: squash
+          script: |
+            const sha = context.payload.pull_request.head.sha;
+            const deadline = Date.now() + 60 * 60 * 1000;
+            let last = 'no "CI OK" check run seen yet';
+
+            while (Date.now() < deadline) {
+              const { data } = await github.rest.checks.listCheckRunsForRef({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref: sha,
+                per_page: 100,
+              });
+              const runs = (data.check_runs || []).filter((r) => r.name === 'CI OK');
+              if (runs.length > 0) {
+                const run = runs[0];
+                last = `${run.status}/${run.conclusion}`;
+                if (run.status === 'completed') {
+                  if (run.conclusion !== 'success') {
+                    core.setFailed(`"CI OK" concluded "${run.conclusion}" on ${sha}; refusing to merge.`);
+                    return;
+                  }
+                  core.setOutput('sha', sha);
+                  console.log(`"CI OK" passed on ${sha}.`);
+                  return;
+                }
+              }
+              await new Promise((resolve) => setTimeout(resolve, 30000));
+            }
+
+            core.setFailed(`Timed out waiting for "CI OK" on ${sha} (last seen: ${last}).`);
+
+      - name: Enable auto-merge, or merge once verified
+        uses: actions/github-script@v9
+        env:
+          VERIFIED_SHA: ${{ steps.gate.outputs.sha }}
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const pull_number = context.payload.pull_request.number;
+            const sha = process.env.VERIFIED_SHA;
+
+            // The head may have moved while we waited. Never merge a commit
+            // that was not the one CI verified.
+            const { data: fresh } = await github.rest.pulls.get({ owner, repo, pull_number });
+            if (fresh.head.sha !== sha) {
+              core.setFailed(`PR head moved from ${sha} to ${fresh.head.sha}; a fresh run is required.`);
+              return;
+            }
+            if (fresh.mergeable === false) {
+              core.setFailed('PR is not mergeable (conflicts); refusing to merge.');
+              return;
+            }
+
+            // 1. Preferred: hand the merge to GitHub's own auto-merge.
+            try {
+              const { repository } = await github.graphql(
+                `query($owner: String!, $repo: String!, $num: Int!) {
+                   repository(owner: $owner, name: $repo) {
+                     pullRequest(number: $num) { id }
+                   }
+                 }`,
+                { owner, repo, num: pull_number }
+              );
+              await github.graphql(
+                `mutation($id: ID!, $method: PullRequestMergeMethod!) {
+                   enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: $method }) {
+                     pullRequest { number autoMergeRequest { enabledAt } }
+                   }
+                 }`,
+                { id: repository.pullRequest.id, method: 'SQUASH' }
+              );
+              console.log('Native auto-merge enabled; GitHub will merge once all requirements pass.');
+              return;
+            } catch (error) {
+              core.warning(`Native auto-merge unavailable (${error.message}). Using the verified-merge fallback.`);
+            }
+
+            // 2. Fallback: re-read the check run immediately before merging.
+            const { data: checks } = await github.rest.checks.listCheckRunsForRef({
+              owner, repo, ref: sha, per_page: 100,
+            });
+            const ok = (checks.check_runs || []).filter((r) => r.name === 'CI OK');
+            if (ok.length === 0 || ok[0].conclusion !== 'success') {
+              core.setFailed(`"CI OK" is not green on ${sha}; refusing to merge.`);
+              return;
+            }
+
+            await github.rest.pulls.merge({
+              owner, repo, pull_number, sha, merge_method: 'squash',
+            });
+            console.log(`Merged #${pull_number} at ${sha} after "CI OK" passed.`);
