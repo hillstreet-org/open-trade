@@ -39,6 +39,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "portfolio:read",
         "analytics:read",
         "journal:read",
+        "profile:read",
     },
     "trader": {
         "market:read",
@@ -59,6 +60,8 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "settings:write",
         "integrations:read",
         "integrations:write",
+        "profile:read",
+        "profile:write",
     },
     "admin": {
         "market:read",
@@ -83,6 +86,8 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "integrations:write",
         "audit:read",
         "users:admin",
+        "profile:read",
+        "profile:write",
     },
 }
 

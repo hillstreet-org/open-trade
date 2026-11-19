@@ -301,8 +301,13 @@ async def run_cycle_for_user(
     for symbol in symbols:
         try:
             candles = await market.get_candles(symbol, "1h", limit=lookback)
-            closes = [c.close for c in candles if c.is_closed] or [c.close for c in candles]
-            price = await market.get_price(symbol)
+            # Candle.close is a float (it comes off the wire as JSON). Convert
+            # at the boundary: the signal maths is Decimal, and mixing the two
+            # raises TypeError, which is what killed every cycle in production.
+            closes = [
+                Decimal(str(c.close)) for c in candles if c.is_closed
+            ] or [Decimal(str(c.close)) for c in candles]
+            price = Decimal(str(await market.get_price(symbol)))
         except Exception as exc:  # noqa: BLE001 - one symbol must not stop the rest
             result.errors.append(f"{symbol}: market data unavailable ({exc})")
             continue

@@ -36,6 +36,12 @@ os.environ["OPEN_TRADE_SCHEDULER_ENABLED"] = "false"
 # covered directly by unit tests instead.
 os.environ["OPEN_TRADE_ANALYTICS_JOBS_ENABLED"] = "false"
 os.environ["OPEN_TRADE_MARKET_ENABLE_WS"] = "false"
+# The FX reference is live by default, which means the suite would quote a real
+# vendor and its assertions would drift with the market (500 PHP / 58.50 = 8.55
+# became 7.86 the moment the rate moved). Pin the static provider so the
+# arithmetic in the contract tests is deterministic.
+os.environ["OPEN_TRADE_FX_PROVIDER"] = "static"
+os.environ["OPEN_TRADE_FX_PHP_PER_USDT"] = "58.50"
 os.environ["OPEN_TRADE_JWT_SECRET"] = "qa-test-secret-not-a-production-value"
 os.environ["OPEN_TRADE_LOG_LEVEL"] = "WARNING"
 # The auth limiter allows 10 attempts/minute per client. The suite registers and

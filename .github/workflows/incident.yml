@@ -126,7 +126,7 @@ jobs:
           fi
 
       - name: Open a tracking issue in this repository
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             const linear = '${{ steps.linear.outputs.url }}';
