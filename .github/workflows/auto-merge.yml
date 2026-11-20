@@ -30,7 +30,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
-  # A check run finishing is the event that actually means "CI is green now".
+  # A check suite finishing is the event that actually means "CI is green now".
   # `pull_request` alone fires before CI has run, so the job would always find
   # no `CI OK` yet and wait out its whole budget.
   check_suite:
@@ -49,17 +49,20 @@ jobs:
   auto-merge:
     name: Merge when CI is green
     runs-on: ubuntu-latest
-    # Cheap guards first, so the job does not even start for a draft or a fork.
-    if: >-
-      github.event.pull_request.draft == false &&
-      github.event.pull_request.base.ref == 'main' &&
-      github.event.pull_request.head.repo.full_name == github.repository
+    # NOTE: no `if:` guard here. A `check_suite` event carries no
+    # `github.event.pull_request`, so any condition referencing it would be
+    # false and the job would be skipped exactly when CI has just finished -
+    # which is the one moment it must run. The guards live in the script below,
+    # where they can be applied to whichever event actually fired.
     steps:
       - name: Resolve the pull request
         id: pr
         uses: actions/github-script@v9
         with:
           script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+
             // A `check_suite` event carries no pull request, so resolve it from
             // the head SHA. A `pull_request` event carries the number directly.
             let number = context.payload.pull_request?.number;
@@ -70,11 +73,7 @@ jobs:
                 return;
               }
               const { data } = await github.rest.pulls.list({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                state: 'open',
-                base: 'main',
-                per_page: 100,
+                owner, repo, state: 'open', base: 'main', per_page: 100,
               });
               const match = data.find((p) => p.head.sha === sha);
               if (!match) {
@@ -83,12 +82,33 @@ jobs:
               }
               number = match.number;
             }
+
+            // Guards, applied to the resolved PR rather than to the event.
+            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number });
+            if (pr.state !== 'open') {
+              core.notice(`PR #${number} is ${pr.state}; nothing to merge.`);
+              return;
+            }
+            if (pr.draft) {
+              core.notice(`PR #${number} is a draft; not merging.`);
+              return;
+            }
+            if (pr.base.ref !== 'main') {
+              core.notice(`PR #${number} targets ${pr.base.ref}, not main; not merging.`);
+              return;
+            }
+            if (pr.head.repo.full_name !== `${owner}/${repo}`) {
+              core.notice(`PR #${number} comes from a fork; its CI is not evidence about this repo.`);
+              return;
+            }
             core.setOutput('number', String(number));
 
       - name: Wait for "CI OK" on the head commit
         id: gate
         if: steps.pr.outputs.number != ''
         uses: actions/github-script@v9
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
         with:
           script: |
             const owner = context.repo.owner;
@@ -109,7 +129,10 @@ jobs:
               }
               const sha = pr.head.sha;
 
-              const { data } = await github.rest.checks.listCheckRunsForRef({
+              // `listForRef` is the REST method; `listCheckRunsForRef` is the
+              // name of the octokit *plugin* method and does not exist on
+              // `github.rest.checks`, so calling it throws.
+              const { data } = await github.rest.checks.listForRef({
                 owner, repo, ref: sha, per_page: 100,
               });
               const runs = (data.check_runs || []).filter((r) => r.name === 'CI OK');
@@ -129,8 +152,6 @@ jobs:
               await new Promise((resolve) => setTimeout(resolve, 30000));
             }
             core.setFailed(`Timed out waiting for "CI OK" (last seen: ${last}).`);
-        env:
-          PR_NUMBER: ${{ steps.pr.outputs.number }}
 
       - name: Merge the verified commit
         if: steps.gate.outputs.sha != ''
@@ -159,7 +180,7 @@ jobs:
 
             // Re-read the check run immediately before merging: the state we
             // saw a moment ago is not a guarantee about right now.
-            const { data: checks } = await github.rest.checks.listCheckRunsForRef({
+            const { data: checks } = await github.rest.checks.listForRef({
               owner, repo, ref: sha, per_page: 100,
             });
             const ok = (checks.check_runs || []).filter((r) => r.name === 'CI OK');
