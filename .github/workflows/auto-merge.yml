@@ -13,6 +13,14 @@ name: Auto-merge on green CI
 # workflow and it looped (26 runs on a single merge). `workflow_run` is scoped
 # to the CI workflow by name, so it cannot re-trigger itself.
 #
+# Downstream dispatch (this also matters):
+#   A merge performed with the repository GITHUB_TOKEN does NOT trigger `push`
+#   workflows. GitHub suppresses runs for events created by that token to stop
+#   recursion, so an auto-merge used to land on main with no CI run and no
+#   docker-publish/deploy run, leaving production on the previous commit.
+#   The merge step therefore dispatches ci.yml and docker-publish.yml
+#   explicitly; `workflow_dispatch` is not subject to that suppression.
+#
 # Safety properties kept:
 #   * only ever merges into `main`
 #   * only when every check on the exact head SHA is green
@@ -31,7 +39,7 @@ permissions:
   contents: write
   pull-requests: write
   checks: read
-  actions: read
+  actions: write
 
 concurrency:
   group: auto-merge-${{ github.event.pull_request.number || github.run_id }}
@@ -112,6 +120,7 @@ jobs:
           fi
 
       - name: Re-read the head SHA and merge
+        id: merge
         if: steps.pr.outputs.number != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -120,7 +129,29 @@ jobs:
           n="${{ steps.pr.outputs.number }}"
           sha_now="$(gh pr view "$n" --json headRefOid -q .headRefOid --repo "$GITHUB_REPOSITORY")"
           echo "merging $n at $sha_now"
-          gh pr merge "$n" --squash --delete-branch --repo "$GITHUB_REPOSITORY" || {
+          if ! gh pr merge "$n" --squash --delete-branch --repo "$GITHUB_REPOSITORY"; then
             echo "merge refused (likely not mergeable yet); leaving the PR open."
+            echo "merged=false" >> "$GITHUB_OUTPUT"
             exit 0
-          }
+          fi
+          echo "merged=true" >> "$GITHUB_OUTPUT"
+
+      # A merge performed with the repository GITHUB_TOKEN does NOT trigger
+      # `push` workflows: GitHub suppresses runs for events created by that
+      # token to stop recursion. Without this step the merge lands on main with
+      # no CI run and no docker-publish/deploy run, and production stays on the
+      # previous commit. `workflow_dispatch` is not subject to that
+      # suppression, and it is the only way to start them without a PAT.
+      #
+      # CI is dispatched first so the deploy gate finds a "CI OK" check run on
+      # the merge commit. That gate polls for up to 90 minutes, so the two
+      # dispatches do not need any ordering beyond that.
+      - name: Dispatch CI and deploy for the merge commit
+        if: steps.merge.outputs.merged == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh workflow run ci.yml --ref main --repo "$GITHUB_REPOSITORY"
+          gh workflow run docker-publish.yml --ref main --repo "$GITHUB_REPOSITORY"
+          echo "Dispatched CI and docker-publish on main."
