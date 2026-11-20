@@ -24,8 +24,9 @@ must fail closed.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any
 
 #: Capabilities that would cross the paper-trading boundary. Matched on word
 #: boundaries against a tool's name and description, so ``withdrawal_history``
@@ -61,21 +62,40 @@ class DenylistViolation(ValueError):
 
 def _pattern(term: str) -> re.Pattern[str]:
     # ``_`` is a word character, so ``\b`` does not fire between ``withdraw``
-    # and ``_funds``. Treat underscores as separators explicitly.
-    return re.compile(rf"(?:^|[^a-z0-9]){re.escape(term)}(?:$|[^a-z0-9])", re.IGNORECASE)
+    # and ``_funds``. Both the haystack and the term are normalised to spaces
+    # before matching, so the term must be built with a separator class rather
+    # than a literal underscore - otherwise ``place_order`` would only ever
+    # match a literal ``place_order`` and miss ``place order``.
+    body = r"[\s_-]+".join(re.escape(part) for part in re.split(r"[_-]+", term))
+    return re.compile(rf"(?:^|[^a-z0-9]){body}(?:$|[^a-z0-9])", re.IGNORECASE)
 
 
 _PATTERNS = tuple((term, _pattern(term)) for term in LIVE_TRADING_DENYLIST)
+
+#: Suffixes that turn a denylisted verb into a read. ``withdrawal_history`` and
+#: ``transfer_list`` describe past movements; they do not move anything. Without
+#: this, a legitimate read tool would be refused and the boundary would be
+#: worked around rather than respected.
+_READ_SUFFIXES: tuple[str, ...] = ("history", "list", "status", "info", "summary", "report")
+
+
+def _normalise(text: str) -> str:
+    """Split camelCase and treat ``_``/``-`` as separators."""
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", text)
+    return spaced.replace("_", " ").replace("-", " ")
 
 
 def denied_term(*texts: str | None) -> str | None:
     """Return the first denylisted term found in ``texts``, or ``None``.
 
-    Underscores and hyphens are normalised to spaces first so that
-    ``place_order``, ``place-order`` and ``place order`` all match the same
-    entry, while ``withdrawal_history`` does not match ``withdraw``.
+    ``place_order``, ``place-order``, ``place order`` and ``PlaceOrder`` all
+    match the same entry. A name whose last word is a read suffix
+    (``withdrawal_history``) is a read and is not denied.
     """
-    haystack = " ".join(t for t in texts if t).replace("_", " ").replace("-", " ")
+    haystack = _normalise(" ".join(t for t in texts if t))
+    words = haystack.lower().split()
+    if words and words[-1] in _READ_SUFFIXES:
+        return None
     for term, pattern in _PATTERNS:
         if pattern.search(haystack):
             return term
