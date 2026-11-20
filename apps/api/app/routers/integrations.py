@@ -21,6 +21,16 @@ The handshake is now a real three-step flow:
 
 ``last_sync_at`` is stamped on every successful handshake and on every explicit
 sync, so the page can show a real time instead of a permanent "never".
+
+Composio
+--------
+Composio is the "connect an app the way other AI apps do it" path: providers and
+OAuth are managed inside Composio, and Open Trade imports the connected accounts
+as connectors. ``/composio/sync`` is what imports them.
+
+Route order matters here. ``/composio/sync`` is registered **before**
+``/{integration_id}/sync``; the other way round the literal path is swallowed by
+the parameterised one and every sync answers 422.
 """
 
 from __future__ import annotations
@@ -40,7 +50,7 @@ from ..db import get_db
 from ..models import Integration
 from ..schemas import IntegrationOut, IntegrationUpdate
 from ..security import client_ip, require_permission
-from ..services import mcp_gateway
+from ..services import composio, mcp_gateway
 
 logger = logging.getLogger(__name__)
 
@@ -138,6 +148,115 @@ def list_integrations(
 ) -> list[IntegrationOut]:
     rows = db.scalars(select(Integration).where(Integration.user_id == user.id))
     return [IntegrationOut.model_validate(r) for r in rows]
+
+
+@router.get("/composio/apps")
+async def composio_apps(
+    user=Depends(require_permission("integrations:read")),
+) -> dict:
+    """The app catalogue Composio offers, for the "add an app" picker.
+
+    Returns 409 when Composio is not configured rather than an empty list, so
+    the page can say *why* there is nothing to pick.
+    """
+    try:
+        apps = await composio.list_available_apps()
+    except composio.ComposioNotConfigured as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except composio.ComposioError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {"apps": apps}
+
+
+@router.get("/composio/connected")
+async def composio_connected(
+    user=Depends(require_permission("integrations:read")),
+) -> dict:
+    """Apps the user has already connected inside Composio.
+
+    Read-only view of Composio's own state. Nothing is written to Open Trade
+    here; ``/composio/sync`` is what imports them.
+    """
+    try:
+        apps = await composio.list_connected_apps()
+    except composio.ComposioNotConfigured as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except composio.ComposioError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {
+        "connected": [
+            {
+                "id": a.id,
+                "app_slug": a.app_slug,
+                "app_name": a.app_name,
+                "status": a.status,
+                "account_label": a.account_label,
+            }
+            for a in apps
+        ]
+    }
+
+
+@router.post("/composio/sync")
+async def composio_sync(
+    request: Request,
+    user=Depends(require_permission("integrations:write")),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Import the apps connected in Composio as Open Trade connectors.
+
+    This is the "manage providers and OAuth in Composio, then sync" flow. Each
+    connected account becomes one ``Integration`` row keyed by its app slug, and
+    only Composio's account id is stored as the ``connection_ref`` - never a
+    token. Re-running is idempotent: an existing row is updated in place.
+
+    A Composio account that is not in a connected state is imported with that
+    status, so the page shows the truth instead of a green tick.
+    """
+    try:
+        apps = await composio.list_connected_apps()
+    except composio.ComposioNotConfigured as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except composio.ComposioError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    now = datetime.now(timezone.utc)
+    created = updated = 0
+
+    for app in apps:
+        provider = app.app_slug[:48]
+        row = _get_row(db, user.id, provider)
+        if row is None:
+            row = Integration(
+                user_id=user.id,
+                provider=provider,
+                display_name=app.app_name[:120],
+            )
+            db.add(row)
+            created += 1
+        else:
+            updated += 1
+
+        row.display_name = app.app_name[:120]
+        row.connection_ref = app.id[:128]
+        row.status = "connected" if app.status in {"connected", "active", "enabled"} else app.status
+        row.enabled = row.status == "connected"
+        row.last_error = None if row.enabled else f"Composio reports status {app.status!r}"
+        if row.enabled:
+            row.last_sync_at = now
+
+    record_audit(
+        db,
+        action="integration.composio_sync",
+        user_id=user.id,
+        actor=user.email,
+        resource_type="integration",
+        resource_id=None,
+        ip_address=client_ip(request),
+        detail={"created": created, "updated": updated, "total": len(apps)},
+    )
+    db.flush()
+    return {"created": created, "updated": updated, "total": len(apps)}
 
 
 @router.post("/{provider}/connect", response_model=IntegrationOut)
@@ -349,6 +468,93 @@ async def probe(
         row.last_error = str(result.get("error"))[:500]
     db.flush()
     return {"provider": row.provider, "status": row.status, **result}
+
+
+@router.post("/{integration_id}/reconnect", response_model=IntegrationOut)
+async def reconnect(
+    integration_id: str,
+    request: Request,
+    user=Depends(require_permission("integrations:write")),
+    db: Session = Depends(get_db),
+) -> IntegrationOut:
+    """Re-establish a connector whose key or session has expired.
+
+    Two cases, both real:
+
+    * **Composio-backed** (``connection_ref`` is a Composio account id): ask
+      Composio for the account's current state. If it is live again the row is
+      marked connected; if not, the row is left in ``error`` with Composio's
+      reason and the user is told to re-authorise in Composio.
+    * **OAuth provider** (``open_connect`` / ``composio`` itself): issue a fresh
+      ``authorize_url`` and put the row back to ``pending_oauth`` so the
+      three-step handshake can be run again.
+
+    Nothing here rotates or deletes a credential - it only re-runs a handshake
+    the user drives.
+    """
+    row = db.scalar(
+        select(Integration).where(
+            Integration.id == integration_id, Integration.user_id == user.id
+        )
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="integration not found")
+
+    out = IntegrationOut.model_validate(row)
+
+    if row.provider in OAUTH_PROVIDERS:
+        if not _configured(row.provider):
+            raise HTTPException(
+                status_code=409,
+                detail=f"{row.provider} credentials are not configured on this server",
+            )
+        row.status = "pending_oauth"
+        row.enabled = False
+        row.connection_ref = secrets.token_urlsafe(24)
+        row.last_error = None
+        db.flush()
+        out = IntegrationOut.model_validate(row)
+        out.authorize_url = _authorize_url(request, row.provider, row.connection_ref)
+        return out
+
+    # Composio-imported app: re-read its state from Composio.
+    try:
+        apps = await composio.list_connected_apps()
+    except composio.ComposioNotConfigured as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except composio.ComposioError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    match = next((a for a in apps if a.id == row.connection_ref), None)
+    if match is None:
+        row.status = "error"
+        row.enabled = False
+        row.last_error = (
+            "This app is no longer connected in Composio. Re-authorise it in "
+            "Composio, then sync again."
+        )
+    elif match.status in {"connected", "active", "enabled"}:
+        row.status = "connected"
+        row.enabled = True
+        row.last_error = None
+        row.last_sync_at = datetime.now(timezone.utc)
+    else:
+        row.status = "error"
+        row.enabled = False
+        row.last_error = f"Composio reports status {match.status!r}"
+
+    record_audit(
+        db,
+        action="integration.reconnect",
+        user_id=user.id,
+        actor=user.email,
+        resource_type="integration",
+        resource_id=row.id,
+        ip_address=client_ip(request),
+        detail={"provider": row.provider, "status": row.status},
+    )
+    db.flush()
+    return IntegrationOut.model_validate(row)
 
 
 @router.patch("/{integration_id}", response_model=IntegrationOut)
