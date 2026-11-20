@@ -136,18 +136,27 @@ jobs:
 
       - name: Compare deployed config against the template
         env:
-          API_URL: ${{ vars.PRODUCTION_API_URL }}
+          # PRODUCTION_API_URL is preferred; PUBLIC_API_URL points at the same
+          # service and is the variable the deploy workflow already uses.
+          API_URL: ${{ vars.PRODUCTION_API_URL || vars.PUBLIC_API_URL }}
         run: |
           echo "### Configuration drift" >> "$GITHUB_STEP_SUMMARY"
-          if [ -z "$API_URL" ]; then
-            echo "_Skipped: PRODUCTION_API_URL is not configured._" >> "$GITHUB_STEP_SUMMARY"
+          if [ -z "${API_URL:-}" ]; then
+            echo "::warning::Neither PRODUCTION_API_URL nor PUBLIC_API_URL is set; the drift check cannot run."
+            echo "_Skipped: no production API URL is configured._" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          # The base URL may or may not already end in /api/v1 (PUBLIC_API_URL
+          # does). Normalise it so the path is never doubled: appending
+          # /api/v1 unconditionally produced /api/v1/api/v1/health, which
+          # answers 404, so the check could never pass.
+          API="${API_URL%/}"
+          case "$API" in */api/v1) ;; *) API="$API/api/v1";; esac
           # The health endpoint reports the effective environment and whether
           # the service is in simulated (paper-trading) mode. A production
           # service that reports simulated=false is a drift alarm.
-          curl -fsS "$API_URL/api/v1/health" -o health.json || {
-            echo "::error::Could not reach the production health endpoint."
+          curl -fsS "$API/health" -o health.json || {
+            echo "::error::Could not reach the production health endpoint at $API/health."
             exit 1
           }
           cat health.json
