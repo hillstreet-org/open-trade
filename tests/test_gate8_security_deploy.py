@@ -304,7 +304,7 @@ def test_no_binance_credentials_in_config():
     )
 
 
-def test_every_order_row_is_flagged_simulated(client, trader, state_dir):
+def test_every_order_row_is_flagged_paper(client, trader, state_dir):
     client.post(
         "/api/v1/portfolio/orders",
         json={"symbol": "BTCUSDT", "side": "buy", "quantity": "0.00002"},
@@ -312,7 +312,7 @@ def test_every_order_row_is_flagged_simulated(client, trader, state_dir):
     )
     orders = client.get("/api/v1/portfolio/orders", headers=trader["headers"]).json()
     assert orders
-    assert all(o["simulated"] is True for o in orders)
+    assert all(o["trading_mode"] == "paper" for o in orders)
 
 
 def test_default_jwt_secret_is_flagged_in_production():
