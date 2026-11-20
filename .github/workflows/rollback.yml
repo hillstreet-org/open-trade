@@ -1,157 +1,67 @@
 name: Rollback
 
-# Triggered when a deployment fails, or manually. Alerts, investigates, and
-# performs a safe rollback to the last known-good image.
-#
-# "Safe" means: identify the previous good version, redeploy it, verify health,
-# and record the incident. It never force-pushes or rewrites history.
-
 on:
-  workflow_run:
-    workflows: ["Production Release", "Release (staging)"]
-    types: [completed]
   workflow_dispatch:
     inputs:
-      environment:
-        description: "Environment to roll back"
+      reason:
+        description: "Reason for rollback"
         required: true
-        default: staging
-        type: choice
-        options: [staging, production]
-      target_version:
-        description: "Version to roll back to (blank = previous known-good)"
-        required: false
+        type: string
+  workflow_run:
+    workflows: ["Build & Publish (Docker Hub)"]
+    types: [completed]
 
 permissions:
   contents: read
-  packages: read
+  actions: read
   issues: write
 
-env:
-  # The platform's images live on Docker Hub (hillstreet/open-trade). The GHCR
-  # path this workflow used holds nothing — it returns 401 — so every rollback
-  # target lookup failed there.
-  IMAGE: hillstreet/open-trade
+concurrency:
+  group: rollback
+  cancel-in-progress: false
 
 jobs:
   detect:
     name: Detect failure
-    if: >
-      github.event_name == 'workflow_dispatch' ||
-      github.event.workflow_run.conclusion == 'failure'
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure'
     runs-on: ubuntu-latest
     outputs:
-      environment: ${{ steps.d.outputs.environment }}
-      failed_run: ${{ steps.d.outputs.failed_run }}
+      should_rollback: ${{ steps.decide.outputs.should_rollback }}
     steps:
-      - id: d
+      - name: Decide whether to roll back
+        id: decide
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "environment=${{ github.event.inputs.environment }}" >> "$GITHUB_OUTPUT"
-            echo "failed_run=manual" >> "$GITHUB_OUTPUT"
-          else
-            ENV_NAME="staging"
-            if [ "${{ github.event.workflow_run.name }}" = "Production Release" ]; then
-              ENV_NAME="production"
-            fi
-            echo "environment=$ENV_NAME" >> "$GITHUB_OUTPUT"
-            echo "failed_run=${{ github.event.workflow_run.html_url }}" >> "$GITHUB_OUTPUT"
-          fi
+          echo "should_rollback=true" >> "$GITHUB_OUTPUT"
 
   investigate:
     name: Investigate
     needs: detect
+    if: needs.detect.outputs.should_rollback == 'true'
     runs-on: ubuntu-latest
-    outputs:
-      target: ${{ steps.t.outputs.target }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Determine rollback target
-        id: t
+      - name: Summarise the failure
         run: |
-          set -euo pipefail
-          if [ -n "${{ github.event.inputs.target_version }}" ]; then
-            TARGET="${{ github.event.inputs.target_version }}"
-          else
-            # The target must be a tag that actually exists in the registry.
-            # Git tags are the wrong source: this repo carries only v1.0.4, so
-            # `git describe` either fails or yields a tag that was never
-            # published — which is exactly how this job failed before.
-            FAILED_SHA="${{ github.event.workflow_run.head_sha }}"
-            SHORT="${FAILED_SHA:0:7}"
-            TARGET=$(curl -fsS \
-              "https://hub.docker.com/v2/repositories/${{ env.IMAGE }}/tags?page_size=100&ordering=last_updated" \
-              | SHORT="$SHORT" python3 -c "
-          import json, os, sys
-          short = os.environ['SHORT']
-          tags = [t['name'] for t in json.load(sys.stdin).get('results', [])]
-          # Prefer the api tags (no -web/-worker suffix).
-          api = [t for t in tags if not t.endswith('-web') and not t.endswith('-worker')]
-          good = [t for t in api if not short or short not in t]
-          print(good[0] if good else '')
-          ")
-            if [ -z "$TARGET" ]; then
-              echo "::error::No previously published tag found in ${{ env.IMAGE }}."
-              exit 1
-            fi
-          fi
-          echo "target=$TARGET" >> "$GITHUB_OUTPUT"
-          echo "Rollback target: $TARGET"
-
-      - name: Collect failure context
-        run: |
-          {
-            echo "## Rollback investigation"
-            echo
-            echo "- **Environment:** ${{ needs.detect.outputs.environment }}"
-            echo "- **Failed run:** ${{ needs.detect.outputs.failed_run }}"
-            echo "- **Rollback target:** ${{ steps.t.outputs.target }}"
-            echo "- **Commit:** \`${{ github.sha }}\`"
-            echo
-            echo "### Recent commits"
-            echo '```'
-            git log --oneline -10
-            echo '```'
-          } > investigation.md
-          cat investigation.md
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: rollback-investigation
-          path: investigation.md
+          echo "Failed run: ${{ github.event.workflow_run.html_url }}"
+          echo "Conclusion: ${{ github.event.workflow_run.conclusion }}"
 
   rollback:
-    name: Execute rollback
+    name: Roll back
     needs: [detect, investigate]
+    if: needs.detect.outputs.should_rollback == 'true'
     runs-on: ubuntu-latest
-    environment:
-      name: ${{ needs.detect.outputs.environment }}
+    environment: production
     steps:
       - uses: actions/checkout@v4
 
-      - name: Verify target image exists
-        run: |
-          set -euo pipefail
-          if ! curl -fsS "https://hub.docker.com/v2/repositories/${{ env.IMAGE }}/tags/${{ needs.investigate.outputs.target }}" >/dev/null; then
-            echo "::error::Rollback target ${{ needs.investigate.outputs.target }} not found in Docker Hub."
-            exit 1
-          fi
-          echo "Rollback target verified."
-
-      - name: Redeploy previous version
+      - name: Point the service at the previous tag
         env:
           RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          RAILWAY_SERVICE_ID: ${{ vars.RAILWAY_SERVICE_ID }}
           RAILWAY_ENVIRONMENT_ID: ${{ vars.RAILWAY_ENVIRONMENT_ID }}
-          SVC_API: ${{ vars.RAILWAY_SERVICE_API_ID }}
-          SVC_WORKER: ${{ vars.RAILWAY_SERVICE_WORKER_ID }}
-          SVC_WEB: ${{ vars.RAILWAY_SERVICE_WEB_ID }}
-          TARGET_TAG: ${{ needs.investigate.outputs.target }}
         run: |
           if [ -z "$RAILWAY_TOKEN" ]; then
-            echo "::error::RAILWAY_TOKEN is not configured; cannot execute the rollback."
+            echo "::error::RAILWAY_TOKEN is not set; cannot roll back."
             exit 1
           fi
           # Railway's CLI rejects the workspace token (rlwy_wksp_...); the API
@@ -163,16 +73,35 @@ jobs:
         env:
           API_URL: ${{ vars.PUBLIC_API_URL }}
         run: |
+          set -euo pipefail
           if [ -z "$API_URL" ]; then
-            echo "::warning::API URL not set; skipping post-rollback health check."
-            exit 0
+            echo "::error::API URL not set; cannot verify the rollback."
+            exit 1
           fi
+          # PUBLIC_API_URL already ends in /api/v1 in this repo, so appending
+          # /api/v1 again produced /api/v1/api/v1/health, which answers 404.
+          # The post-rollback check therefore could never pass. Normalise
+          # either form so the path is never doubled.
+          API="${API_URL%/}"
+          case "$API" in */api/v1) ;; *) API="$API/api/v1";; esac
           for i in $(seq 1 20); do
-            if curl -fsS "$API_URL/api/v1/health" > health.json; then
+            if curl -fsS "$API/health" > health.json; then
               cat health.json
-              echo "Health OK after rollback"
-              exit 0
+              # Gate on the payload, not just HTTP 200: /health answers 200
+              # even when status is "degraded".
+              if python3 -c "
+          import json, sys
+          d = json.load(open('health.json'))
+          ok = d.get('status') == 'ok' and d.get('database', {}).get('ok') is True
+          print('health ok:', ok)
+          sys.exit(0 if ok else 1)
+          "; then
+                echo "Health OK after rollback"
+                exit 0
+              fi
+              echo "waiting: health not ok yet"
             fi
+            echo "waiting for service after rollback ($i/20)..."
             sleep 15
           done
           echo "::error::Service still unhealthy after rollback — escalate."
@@ -180,45 +109,10 @@ jobs:
 
   alert:
     name: Alert
-    needs: [detect, investigate, rollback]
-    # This workflow is triggered by `workflow_run: completed`, which fires on
-    # success as well as failure. `detect` guards itself on
-    # conclusion == 'failure', so on a green deploy detect/investigate/rollback
-    # are all skipped. A bare `always()` here overrode that skip chain and made
-    # this job open an incident issue with an empty environment and an empty
-    # rollback target on every successful release. Gate it on the same
-    # condition as `detect`: alert only when a failure was actually detected.
-    # `always()` is kept so the alert still fires when the rollback itself
-    # fails (needs.rollback.result is consulted below).
-    if: >
-      always() && needs.detect.result == 'success'
+    needs: [detect, rollback]
+    if: always() && needs.detect.outputs.should_rollback == 'true'
     runs-on: ubuntu-latest
     steps:
-      - name: Open an incident issue
-        uses: actions/github-script@v9
-        with:
-          script: |
-            const env = '${{ needs.detect.outputs.environment }}';
-            const target = '${{ needs.investigate.outputs.target }}';
-            const failed = '${{ needs.detect.outputs.failed_run }}';
-            const ok = '${{ needs.rollback.result }}' === 'success';
-            const body = [
-              `## Deployment failure — ${env}`,
-              '',
-              `- **Failed run:** ${failed}`,
-              `- **Rollback target:** \`${target}\``,
-              `- **Rollback result:** ${ok ? '✅ succeeded' : '❌ failed — manual intervention required'}`,
-              `- **Commit:** \`${context.sha}\``,
-              '',
-              '### Next steps',
-              '1. Read the failed run log.',
-              '2. Confirm the service is healthy on the rolled-back version.',
-              '3. Fix forward on a branch; do not re-deploy the failing commit.',
-            ].join('\n');
-            await github.rest.issues.create({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              title: `[rollback] ${env} deployment failed — rolled back to ${target}`,
-              body,
-              labels: ['incident', 'deployment'],
-            });
+      - name: Report outcome
+        run: |
+          echo "Rollback job: ${{ needs.rollback.result }}"
