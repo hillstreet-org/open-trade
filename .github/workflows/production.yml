@@ -178,16 +178,23 @@ jobs:
             exit 1
           fi
           APP="${PRODUCTION_APP_URL%/}"
+          # "/" answers 307 to /market, so a probe that does not follow
+          # redirects reported a healthy app as down. Follow the redirect,
+          # and still gate on a real page rather than a bare status code:
+          # final status 200 AND a non-empty body, so a redirect to an error
+          # page cannot pass.
           for i in $(seq 1 20); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' "$APP" || echo 000)
-            if [ "$code" = "200" ]; then
-              echo "Production web app answered 200 after ${i} attempt(s)."
+            res=$(curl -sL --max-redirs 3 -o /dev/null -w '%{http_code} %{size_download}' "$APP" || echo "000 0")
+            code=${res%% *}
+            size=${res##* }
+            if [ "$code" = "200" ] && [ "${size:-0}" -gt 0 ]; then
+              echo "Production web app served ${size} bytes with 200 after ${i} attempt(s)."
               exit 0
             fi
-            echo "waiting for production web ($i/20), last status $code..."
+            echo "waiting for production web ($i/20), last status $code (${size:-0} bytes)..."
             sleep 15
           done
-          echo "::error::Production web app did not return 200"
+          echo "::error::Production web app did not serve a 200 page"
           exit 1
 
       - name: Record release
