@@ -550,6 +550,7 @@ class AgentOrchestrator:
         # with a grounded narrative. It runs *after* the decisions are final, so
         # it can describe them but cannot change them. A failure here degrades
         # to the deterministic summary rather than failing the run.
+        narrative: str | None = None
         if self.runtime is not None:
             narrative = self._narrate(
                 run=run,
@@ -558,9 +559,21 @@ class AgentOrchestrator:
                 proposals=proposals,
                 decisions=decisions,
             )
-            if narrative:
-                run.reasoning = narrative
-                self.db.flush()
+        if not narrative:
+            # The agent-layer runtime is the preferred path, but it is not the
+            # only one. When it is absent or failed, the provider fallback chain
+            # still gets a chance, so a cycle keeps its narrative instead of
+            # degrading to the bare deterministic summary.
+            narrative = self._narrate_with_failover(
+                run=run,
+                user_id=user_id,
+                account=account,
+                proposals=proposals,
+                decisions=decisions,
+            )
+        if narrative:
+            run.reasoning = narrative
+            self.db.flush()
 
         executed = sum(1 for d in decisions if d.executed)
         if executed:
@@ -629,6 +642,69 @@ class AgentOrchestrator:
             return text
         except Exception:  # noqa: BLE001 - narrative must never fail a run
             logger.warning("agent-layer narrative failed for run %s", run.id, exc_info=True)
+            return None
+
+    def _narrate_with_failover(
+        self,
+        *,
+        run: AgentRun,
+        user_id: str,
+        account: TradingAccount,
+        proposals: list[Proposal],
+        decisions: list[Decision],
+    ) -> str | None:
+        """Second chance at a narrative, through the provider fallback chain.
+
+        The agent-layer runtime is the preferred path. When it is unavailable -
+        no runtime wired, a provider outage, a model that no longer exists - the
+        cycle must still finish with a narrative rather than a bare summary, so
+        the same grounded facts are offered to every configured provider in
+        turn. The facts are identical to the ones the runtime would have seen,
+        and the model still cannot change a decision: this runs after the
+        decisions are final.
+
+        Returns ``None`` when the whole chain fails, which leaves the
+        deterministic summary in place.
+        """
+        try:
+            from . import ai_failover_sync
+
+            facts = (
+                f"Paper-trading cycle {run.id} finished with status {run.status}. "
+                f"Proposals: {len(proposals)} "
+                f"(buy {sum(1 for p in proposals if p.action == 'buy')}, "
+                f"sell {sum(1 for p in proposals if p.action == 'sell')}, "
+                f"hold {sum(1 for p in proposals if p.action == 'hold')}). "
+                f"Decisions: {len(decisions)}, executed {sum(1 for d in decisions if d.executed)}, "
+                f"rejected {sum(1 for d in decisions if not d.accepted)}. "
+                f"Cash: {D(account.cash)} USD."
+            )
+            result = ai_failover_sync.chat_completion_sync(
+                self.db,
+                user_id,
+                [
+                    {
+                        "role": "system",
+                        "content": (
+                            "You summarise a paper-trading cycle for its operator. Use only the "
+                            "facts given. Do not invent numbers, prices or orders. Two or three "
+                            "sentences, plain prose."
+                        ),
+                    },
+                    {"role": "user", "content": facts},
+                ],
+                max_tokens=220,
+            )
+            if not result.ok or not result.text:
+                logger.info(
+                    "provider failover produced no narrative for run %s: %s",
+                    run.id,
+                    result.error,
+                )
+                return None
+            return result.text
+        except Exception:  # noqa: BLE001 - narrative must never fail a run
+            logger.warning("provider failover narrative failed for run %s", run.id, exc_info=True)
             return None
 
     @staticmethod
