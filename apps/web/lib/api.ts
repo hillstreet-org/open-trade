@@ -17,6 +17,7 @@ import type {
   AgentRun,
   AIProvider,
   AIProviderCatalogEntry,
+  AIProviderReconnectResult,
   AIProviderTestResult,
   Analytics,
   AutoTradeResult,
@@ -273,6 +274,21 @@ export const api = {
       `/integrations/${provider}/callback?code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`,
     ),
   syncIntegration: (id: string) => post<Integration>(`/integrations/${id}/sync`),
+  reconnectIntegration: (id: string) => post<Integration>(`/integrations/${id}/reconnect`),
+  // Composio: providers and OAuth are managed inside Composio, then the
+  // connected apps are synced in as connectors.
+  composioConnected: () =>
+    get<{
+      connected: {
+        id: string;
+        app_slug: string;
+        app_name: string;
+        status: string;
+        account_label: string | null;
+      }[];
+    }>("/integrations/composio/connected"),
+  composioSync: () =>
+    post<{ created: number; updated: number; total: number }>("/integrations/composio/sync"),
   probeIntegration: (id: string) =>
     post<{ provider: string; status: string; ok: boolean; tools?: string[]; error?: string }>(
       `/integrations/${id}/probe`,
@@ -390,6 +406,7 @@ export const api = {
     body: Partial<Pick<AIProvider, "display_name" | "base_url" | "model_list" | "enabled" | "is_default">>,
   ) => patch<AIProvider>(`/ai-providers/${id}`, body),
   testProvider: (id: string) => post<AIProviderTestResult>(`/ai-providers/${id}/test`),
+  reconnectProvider: (id: string) => post<AIProviderReconnectResult>(`/ai-providers/${id}/reconnect`),
   rotateProviderKey: (id: string, api_key: string) =>
     post<AIProvider>(`/ai-providers/${id}/rotate`, { api_key }),
   revokeProviderKey: (id: string) => post<AIProvider>(`/ai-providers/${id}/revoke`),
