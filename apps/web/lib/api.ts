@@ -17,7 +17,6 @@ import type {
   AgentRun,
   AIProvider,
   AIProviderCatalogEntry,
-  AIProviderReconnectResult,
   AIProviderTestResult,
   Analytics,
   AutoTradeResult,
@@ -84,6 +83,19 @@ import type {
 const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1";
 const TOKEN_KEY = "open_trade_token";
 const REFRESH_KEY = "open_trade_refresh";
+
+/**
+ * What a reconnect answers. `state` is the actionable outcome, not a boolean:
+ * an expired key (needs_key) and an unreachable provider (unreachable) need
+ * completely different things from the user, so collapsing them into `ok: false`
+ * would be the bug this feature exists to avoid.
+ */
+export type AIProviderReconnectResult = {
+  state: "connected" | "needs_key" | "unreachable";
+  ok: boolean;
+  detail: string;
+  provider: AIProvider;
+};
 
 export class ApiError extends Error {
   status: number;
@@ -406,7 +418,8 @@ export const api = {
     body: Partial<Pick<AIProvider, "display_name" | "base_url" | "model_list" | "enabled" | "is_default">>,
   ) => patch<AIProvider>(`/ai-providers/${id}`, body),
   testProvider: (id: string) => post<AIProviderTestResult>(`/ai-providers/${id}/test`),
-  reconnectProvider: (id: string) => post<AIProviderReconnectResult>(`/ai-providers/${id}/reconnect`),
+  reconnectProvider: (id: string) =>
+    post<AIProviderReconnectResult>(`/ai-providers/${id}/reconnect`),
   rotateProviderKey: (id: string, api_key: string) =>
     post<AIProvider>(`/ai-providers/${id}/rotate`, { api_key }),
   revokeProviderKey: (id: string) => post<AIProvider>(`/ai-providers/${id}/revoke`),
