@@ -1,16 +1,6 @@
 "use client";
 
-import {
-  CheckCircle2,
-  KeyRound,
-  Plug,
-  Power,
-  RefreshCw,
-  ShieldCheck,
-  ShieldOff,
-  Trash2,
-  Wrench,
-} from "lucide-react";
+import { Plug, Power, RefreshCw, Trash2, Wrench, ShieldCheck, ShieldOff, KeyRound, CheckCircle2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { PageHeader, Shell } from "@/components/shell";
 import { McpAndTokens } from "@/components/mcp-and-tokens";
@@ -18,12 +8,6 @@ import { Badge, Empty, ErrorState, Loading, Panel } from "@/components/ui";
 import { api } from "@/lib/api";
 import { ago } from "@/lib/format";
 import type { Integration } from "@/lib/types";
-
-type CatalogEntry = {
-  provider: string;
-  display_name: string;
-  description: string;
-};
 
 type ToolContract = {
   name: string;
@@ -34,7 +18,7 @@ type ToolContract = {
   permission: string;
 };
 
-/** Per-connector presentation. Kept here so a new catalog entry still renders
+/** Per-connector presentation. A catalog entry with no entry here still renders
  *  with a sensible default rather than a blank card. */
 const PRESENTATION: Record<string, { category: string; auth: string; glyph: string }> = {
   open_connect: { category: "Trading workspace", auth: "OAuth 2.0", glyph: "OC" },
@@ -43,7 +27,7 @@ const PRESENTATION: Record<string, { category: string; auth: string; glyph: stri
 };
 
 export default function IntegrationsPage() {
-  const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
+  const [catalog, setCatalog] = useState<{ provider: string; display_name: string; description: string }[]>([]);
   const [connected, setConnected] = useState<Integration[]>([]);
   const [tools, setTools] = useState<ToolContract[]>([]);
   const [denylist, setDenylist] = useState<string[]>([]);
@@ -100,18 +84,6 @@ export default function IntegrationsPage() {
     }
   }
 
-  async function sync(id: string) {
-    setBusy(id);
-    try {
-      await api.syncIntegration(id);
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(null);
-    }
-  }
-
   return (
     <Shell>
       <PageHeader
@@ -140,16 +112,9 @@ export default function IntegrationsPage() {
             </div>
           )}
 
-          <Panel
-            title="Connectors"
-            subtitle="Connect an app to make its tools available to your agents"
-          >
+          <Panel title="Connectors" subtitle="Connect an app to make its tools available to your agents">
             {catalog.length === 0 ? (
-              <Empty
-                icon={<Plug className="h-6 w-6" />}
-                title="No connectors available"
-                body="The integration catalog is empty."
-              />
+              <Empty icon={<Plug className="h-6 w-6" />} title="No connectors available" body="The integration catalog is empty." />
             ) : (
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {catalog.map((c) => {
@@ -172,23 +137,13 @@ export default function IntegrationsPage() {
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
-                            <p className="truncate text-xs font-semibold text-slate-100">
-                              {c.display_name}
-                            </p>
-                            {isConnected && (
-                              <CheckCircle2 className="h-3 w-3 shrink-0 text-good" />
-                            )}
+                            <p className="truncate text-xs font-semibold text-slate-100">{c.display_name}</p>
+                            {isConnected && <CheckCircle2 className="h-3 w-3 shrink-0 text-good" />}
                           </div>
                           <p className="text-2xs text-slate-600">{meta.category}</p>
                         </div>
                         <Badge
-                          tone={
-                            isConnected
-                              ? "good"
-                              : existing?.status === "error"
-                                ? "bad"
-                                : "neutral"
-                          }
+                          tone={isConnected ? "good" : existing?.status === "error" ? "bad" : "neutral"}
                         >
                           {existing?.status ?? "available"}
                         </Badge>
@@ -217,24 +172,28 @@ export default function IntegrationsPage() {
                             <button
                               className="btn px-2 py-1 text-2xs"
                               disabled={busy === existing.id}
-                              onClick={() => void sync(existing.id)}
+                              onClick={async () => {
+                                setBusy(existing.id);
+                                try {
+                                  await api.syncIntegration(existing.id);
+                                  await load();
+                                } catch (err) {
+                                  setError(err instanceof Error ? err.message : String(err));
+                                } finally {
+                                  setBusy(null);
+                                }
+                              }}
                             >
-                              <RefreshCw
-                                className={`h-3 w-3 ${busy === existing.id ? "animate-spin" : ""}`}
-                              />{" "}
-                              Sync
+                              <RefreshCw className={`h-3 w-3 ${busy === existing.id ? "animate-spin" : ""}`} /> Sync
                             </button>
                             <button
                               className="btn px-2 py-1 text-2xs"
                               onClick={async () => {
-                                await api.updateIntegration(existing.id, {
-                                  enabled: !existing.enabled,
-                                });
+                                await api.updateIntegration(existing.id, { enabled: !existing.enabled });
                                 await load();
                               }}
                             >
-                              <Power className="h-3 w-3" />{" "}
-                              {existing.enabled ? "Disable" : "Enable"}
+                              <Power className="h-3 w-3" /> {existing.enabled ? "Disable" : "Enable"}
                             </button>
                             <button
                               className="btn btn-danger px-2 py-1 text-2xs"
@@ -260,6 +219,30 @@ export default function IntegrationsPage() {
                   );
                 })}
               </div>
+            )}
+          </Panel>
+
+          <Panel title="Connected" subtitle="Active connectors for this account">
+            {connected.length === 0 ? (
+              <Empty
+                title="Nothing connected"
+                body="Connect a provider above. Open Trade stores only a connection reference — never the provider's credentials."
+              />
+            ) : (
+              <ul className="divide-y divide-ink-800/60">
+                {connected.map((i) => (
+                  <li key={i.id} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-medium text-slate-200">{i.display_name}</p>
+                      <p className="text-2xs text-slate-600">
+                        {i.provider} · scopes: {i.scopes.join(", ") || "none"}
+                      </p>
+                      {i.last_error && <p className="text-2xs text-danger">{i.last_error}</p>}
+                    </div>
+                    <Badge tone={i.enabled ? "good" : "neutral"}>{i.enabled ? "enabled" : "disabled"}</Badge>
+                  </li>
+                ))}
+              </ul>
             )}
           </Panel>
 
@@ -298,13 +281,9 @@ export default function IntegrationsPage() {
                           </td>
                           <td className="py-2 pr-3 text-slate-400">{t.connector}</td>
                           <td className="py-2 pr-3">
-                            <Badge tone={t.effect === "paper" ? "warn" : "info"}>
-                              {t.effect}
-                            </Badge>
+                            <Badge tone={t.effect === "paper" ? "warn" : "info"}>{t.effect}</Badge>
                           </td>
-                          <td className="py-2 pr-3 font-mono text-2xs text-slate-500">
-                            {t.permission}
-                          </td>
+                          <td className="py-2 pr-3 font-mono text-2xs text-slate-500">{t.permission}</td>
                           <td className="py-2 font-mono text-2xs text-slate-500">
                             {props.length ? props.join(", ") : "—"}
                           </td>
