@@ -84,6 +84,19 @@ const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1";
 const TOKEN_KEY = "open_trade_token";
 const REFRESH_KEY = "open_trade_refresh";
 
+/**
+ * What a reconnect answers. `state` is the actionable outcome, not a boolean:
+ * an expired key (needs_key) and an unreachable provider (unreachable) need
+ * completely different things from the user, so collapsing them into `ok: false`
+ * would be the bug this feature exists to avoid.
+ */
+export type AIProviderReconnectResult = {
+  state: "connected" | "needs_key" | "unreachable";
+  ok: boolean;
+  detail: string;
+  provider: AIProvider;
+};
+
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -273,6 +286,21 @@ export const api = {
       `/integrations/${provider}/callback?code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`,
     ),
   syncIntegration: (id: string) => post<Integration>(`/integrations/${id}/sync`),
+  reconnectIntegration: (id: string) => post<Integration>(`/integrations/${id}/reconnect`),
+  // Composio: providers and OAuth are managed inside Composio, then the
+  // connected apps are synced in as connectors.
+  composioConnected: () =>
+    get<{
+      connected: {
+        id: string;
+        app_slug: string;
+        app_name: string;
+        status: string;
+        account_label: string | null;
+      }[];
+    }>("/integrations/composio/connected"),
+  composioSync: () =>
+    post<{ created: number; updated: number; total: number }>("/integrations/composio/sync"),
   probeIntegration: (id: string) =>
     post<{ provider: string; status: string; ok: boolean; tools?: string[]; error?: string }>(
       `/integrations/${id}/probe`,
@@ -390,6 +418,8 @@ export const api = {
     body: Partial<Pick<AIProvider, "display_name" | "base_url" | "model_list" | "enabled" | "is_default">>,
   ) => patch<AIProvider>(`/ai-providers/${id}`, body),
   testProvider: (id: string) => post<AIProviderTestResult>(`/ai-providers/${id}/test`),
+  reconnectProvider: (id: string) =>
+    post<AIProviderReconnectResult>(`/ai-providers/${id}/reconnect`),
   rotateProviderKey: (id: string, api_key: string) =>
     post<AIProvider>(`/ai-providers/${id}/rotate`, { api_key }),
   revokeProviderKey: (id: string) => post<AIProvider>(`/ai-providers/${id}/revoke`),

@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   KeyRound,
   Plus,
+  PlugZap,
   RefreshCw,
   ShieldOff,
   Trash2,
@@ -31,7 +32,7 @@ export default function AIProvidersPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{ tone: "good" | "bad"; text: string } | null>(null);
+  const [notice, setNotice] = useState<{ tone: "good" | "bad" | "warn"; text: string } | null>(null);
   const [tests, setTests] = useState<Record<string, AIProviderTestResult>>({});
 
   // add form
@@ -124,6 +125,29 @@ export default function AIProvidersPage() {
     }
   }
 
+  async function reconnect(id: string) {
+    setBusy(`reconnect:${id}`);
+    setNotice(null);
+    try {
+      const result = await api.reconnectProvider(id);
+      setNotice({
+        tone: result.state === "connected" ? "good" : result.state === "needs_key" ? "bad" : "warn",
+        text: result.detail,
+      });
+      // A rejected key is the one case where the user must act: open the
+      // rotate form for them rather than leaving them to hunt for it.
+      if (result.state === "needs_key") {
+        setRotating(id);
+        setRotateKey("");
+      }
+      await load();
+    } catch (err) {
+      setNotice({ tone: "bad", text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function rotate(id: string) {
     if (!rotateKey.trim()) return;
     setBusy(`rotate:${id}`);
@@ -181,7 +205,7 @@ export default function AIProvidersPage() {
     <Shell>
       <PageHeader
         title="AI Provider Manager"
-        description="Model providers used by the research agents. API keys are encrypted server-side, returned masked, and can be tested, rotated or revoked."
+        description="Model providers used by the research agents. API keys are encrypted server-side, returned masked, and can be tested, rotated, revoked or reconnected when one expires."
         actions={
           <button className="btn btn-primary" onClick={() => setShowAdd((v) => !v)}>
             <Plus className="h-3.5 w-3.5" /> Add provider
@@ -194,7 +218,9 @@ export default function AIProvidersPage() {
           className={`mb-4 flex items-start gap-2 rounded-lg border px-3 py-2 text-xs ${
             notice.tone === "good"
               ? "border-accent/30 bg-accent/10 text-accent"
-              : "border-danger/30 bg-danger/10 text-danger"
+              : notice.tone === "warn"
+                ? "border-warn/30 bg-warn/10 text-warn"
+                : "border-danger/30 bg-danger/10 text-danger"
           }`}
         >
           {notice.tone === "good" ? (
@@ -356,6 +382,15 @@ export default function AIProvidersPage() {
                     </button>
                     <button
                       className="btn"
+                      onClick={() => void reconnect(p.id)}
+                      disabled={busy === `reconnect:${p.id}`}
+                      title="Re-check the stored key and re-enable the provider if it is valid again"
+                    >
+                      <PlugZap className="h-3.5 w-3.5" />
+                      {busy === `reconnect:${p.id}` ? "Reconnecting…" : "Reconnect"}
+                    </button>
+                    <button
+                      className="btn"
                       onClick={() => {
                         setRotating(rotating === p.id ? null : p.id);
                         setRotateKey("");
@@ -476,7 +511,7 @@ export default function AIProvidersPage() {
         <p className="text-2xs leading-relaxed text-slate-600">
           Keys are encrypted with the application secrets key and stored as ciphertext plus a named
           reference. No endpoint returns a plaintext key, and revoking destroys the stored
-          ciphertext. Provider calls are made only when you press Test.
+          ciphertext. Provider calls are made only when you press Test or Reconnect.
         </p>
       </div>
     </Shell>

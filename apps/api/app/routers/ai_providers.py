@@ -8,6 +8,7 @@ Endpoints
 ``PATCH  /ai-providers/{id}``             rename / re-point / enable / set default
 ``POST   /ai-providers/{id}/test``        real models-list call with the stored key
 ``POST   /ai-providers/{id}/rotate``      replace the key, keep the row
+``POST   /ai-providers/{id}/reconnect``   re-check an expired key / session
 ``POST   /ai-providers/{id}/revoke``      destroy the key, disable the row
 ``DELETE /ai-providers/{id}``             remove the row entirely
 
@@ -18,8 +19,10 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -40,6 +43,21 @@ from ..services import ai_providers as svc
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/ai-providers", tags=["ai-providers"])
+
+
+class AIProviderReconnectOut(BaseModel):
+    """Result of a reconnect attempt - declared here so no shared schema moves.
+
+    ``state`` is the actionable outcome, not a boolean: ``connected`` (the
+    stored key works again), ``needs_key`` (the provider rejected it, or it
+    cannot be decrypted - the user must supply a new one), or ``unreachable``
+    (the provider did not answer; nothing was changed).
+    """
+
+    state: Literal["connected", "needs_key", "unreachable"]
+    ok: bool
+    detail: str
+    provider: AIProviderOut
 
 
 def _to_out(row: AIProvider) -> AIProviderOut:
@@ -250,6 +268,104 @@ def rotate_key(
     )
     db.flush()
     return _to_out(row)
+
+
+@router.post("/{provider_id}/reconnect", response_model=AIProviderReconnectOut)
+async def reconnect_provider(
+    provider_id: str,
+    user=Depends(require_permission("integrations:write")),
+    db: Session = Depends(get_db),
+) -> AIProviderReconnectOut:
+    """Re-establish a provider whose key or session has expired.
+
+    This is the "reconnect / re-login" action. It does **not** invent a new
+    credential and it never rotates one on its own: it re-tests the stored key
+    against the provider and reports precisely what the user must do next.
+
+    * key still valid -> ``state="connected"``, the row is re-enabled.
+    * key rejected (401/403) -> ``state="needs_key"``; the user must supply a
+      new key through ``/rotate``. The row is left disabled, not silently
+      "fixed".
+    * provider unreachable -> ``state="unreachable"``; nothing is changed, so a
+      transient outage is not mistaken for an expired credential.
+    """
+    row = _owned(db, user.id, provider_id)
+
+    if not row.api_key_ciphertext:
+        row.enabled = False
+        row.last_test_ok = False
+        row.last_test_error = "no stored key"
+        db.flush()
+        return AIProviderReconnectOut(
+            state="needs_key",
+            ok=False,
+            detail="This provider has no stored key. Add one to reconnect.",
+            provider=_to_out(row),
+        )
+
+    try:
+        api_key = svc.read_key(row)
+    except SecretDecryptionError as exc:
+        # The ciphertext cannot be opened (e.g. the secrets key changed). That
+        # is a real, reportable state - the key must be re-entered.
+        row.enabled = False
+        row.last_test_ok = False
+        row.last_test_error = str(exc)
+        db.flush()
+        return AIProviderReconnectOut(
+            state="needs_key",
+            ok=False,
+            detail=(
+                "The stored key can no longer be decrypted on this server "
+                "(the secrets key may have changed). Re-enter the key to reconnect."
+            ),
+            provider=_to_out(row),
+        )
+
+    result = await svc.test_connection(row.provider, row.base_url, api_key)
+    tested_at = datetime.now(timezone.utc)
+    row.last_tested_at = tested_at
+    row.last_test_ok = result.ok
+    row.last_test_error = result.error
+
+    if result.ok:
+        row.enabled = True
+        row.revoked_at = None
+        state = "connected"
+        detail = "The stored key is valid; the provider is reconnected."
+    elif result.status_code in (401, 403):
+        row.enabled = False
+        state = "needs_key"
+        detail = (
+            f"The provider rejected the stored key (HTTP {result.status_code}). "
+            "Replace it to reconnect."
+        )
+    else:
+        # Do not disable on an outage: the credential may be fine.
+        state = "unreachable"
+        detail = (
+            f"Could not reach the provider ({result.error or 'no response'}). "
+            "The stored key was left unchanged."
+        )
+
+    record_audit(
+        db,
+        action="ai_provider.reconnect",
+        user_id=user.id,
+        actor=user.email,
+        resource_type="ai_provider",
+        resource_id=row.id,
+        outcome="success" if result.ok else "failure",
+        detail={
+            "provider": row.provider,
+            "state": state,
+            "status_code": result.status_code,
+        },
+    )
+    db.flush()
+    return AIProviderReconnectOut(
+        state=state, ok=result.ok, detail=detail, provider=_to_out(row)
+    )
 
 
 @router.post("/{provider_id}/revoke", response_model=AIProviderOut)

@@ -1,6 +1,6 @@
 "use client";
 
-import { Plug, Power, RefreshCw, Trash2, Wrench, ShieldCheck, ShieldOff, KeyRound, CheckCircle2 } from "lucide-react";
+import { Plug, PlugZap, Power, RefreshCw, Trash2, Wrench, ShieldCheck, ShieldOff, KeyRound, CheckCircle2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { PageHeader, Shell } from "@/components/shell";
 import { McpAndTokens } from "@/components/mcp-and-tokens";
@@ -18,6 +18,14 @@ type ToolContract = {
   permission: string;
 };
 
+type ComposioApp = {
+  id: string;
+  app_slug: string;
+  app_name: string;
+  status: string;
+  account_label: string | null;
+};
+
 /** Per-connector presentation. A catalog entry with no entry here still renders
  *  with a sensible default rather than a blank card. */
 const PRESENTATION: Record<string, { category: string; auth: string; glyph: string }> = {
@@ -32,8 +40,15 @@ export default function IntegrationsPage() {
   const [tools, setTools] = useState<ToolContract[]>([]);
   const [denylist, setDenylist] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
+  // Composio: providers and OAuth are managed inside Composio; this page only
+  // reads that state and imports the connected apps.
+  const [composio, setComposio] = useState<{ connected: ComposioApp[]; error: string | null }>({
+    connected: [],
+    error: null,
+  });
 
   const load = useCallback(async () => {
     try {
@@ -55,9 +70,24 @@ export default function IntegrationsPage() {
     }
   }, []);
 
+  const loadComposio = useCallback(async () => {
+    try {
+      const res = await api.composioConnected();
+      setComposio({ connected: res.connected, error: null });
+    } catch (err) {
+      // A 409 means Composio is not configured on this server. That is a real
+      // state worth showing, not an empty list that reads as "you have no apps".
+      setComposio({ connected: [], error: err instanceof Error ? err.message : String(err) });
+    }
+  }, []);
+
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    void loadComposio();
+  }, [loadComposio]);
 
   async function connect(provider: string) {
     setBusy(provider);
@@ -77,6 +107,44 @@ export default function IntegrationsPage() {
       }
       await api.connectIntegration(provider);
       await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function reconnectConnector(id: string) {
+    setBusy(`reconnect:${id}`);
+    try {
+      const res = await api.reconnectIntegration(id);
+      // An OAuth connector answers with a fresh authorize URL; send the user
+      // there to re-run the handshake they drive themselves.
+      if (res.authorize_url) {
+        window.location.href = res.authorize_url;
+        return;
+      }
+      setNotice(
+        res.status === "connected"
+          ? `${res.display_name} is connected again.`
+          : `${res.display_name}: ${res.last_error ?? res.status}`,
+      );
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function syncComposio() {
+    setBusy("composio:sync");
+    try {
+      const res = await api.composioSync();
+      setNotice(
+        `Synced ${res.total} app${res.total === 1 ? "" : "s"} from Composio (${res.created} new, ${res.updated} updated).`,
+      );
+      await Promise.all([load(), loadComposio()]);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -111,6 +179,59 @@ export default function IntegrationsPage() {
               {error}
             </div>
           )}
+
+          {notice && (
+            <div className="rounded-lg border border-accent/30 bg-accent/10 px-3 py-2 text-2xs text-accent">
+              {notice}
+            </div>
+          )}
+
+          <Panel
+            title="Composio app connectors"
+            subtitle="Manage providers and sign in with OAuth inside Composio, then sync the connected apps into Open Trade"
+          >
+            {composio.error ? (
+              <div className="rounded-lg border border-warn/30 bg-warn/10 px-3 py-2 text-2xs text-warn">
+                {composio.error}
+              </div>
+            ) : composio.connected.length === 0 ? (
+              <Empty
+                icon={<Plug className="h-6 w-6" />}
+                title="No apps connected in Composio"
+                body="Connect an app in Composio, then press Sync to import it here."
+              />
+            ) : (
+              <ul className="divide-y divide-ink-800/60">
+                {composio.connected.map((a) => (
+                  <li key={a.id} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-medium text-slate-200">{a.app_name}</p>
+                      <p className="text-2xs text-slate-600">
+                        {a.app_slug}
+                        {a.account_label ? ` · ${a.account_label}` : ""}
+                      </p>
+                    </div>
+                    <Badge tone={a.status === "connected" || a.status === "active" ? "good" : "neutral"}>
+                      {a.status}
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="mt-3 flex items-center justify-between gap-2 border-t border-ink-800/60 pt-2.5">
+              <span className="text-2xs text-slate-600">
+                Open Trade stores only Composio&apos;s account id — never the OAuth token.
+              </span>
+              <button
+                className="btn btn-primary shrink-0 px-2.5 py-1 text-2xs"
+                disabled={busy === "composio:sync"}
+                onClick={() => void syncComposio()}
+              >
+                <RefreshCw className={`h-3 w-3 ${busy === "composio:sync" ? "animate-spin" : ""}`} />
+                {busy === "composio:sync" ? "Syncing…" : "Sync from Composio"}
+              </button>
+            </div>
+          </Panel>
 
           <Panel title="Connectors" subtitle="Connect an app to make its tools available to your agents">
             {catalog.length === 0 ? (
@@ -185,6 +306,17 @@ export default function IntegrationsPage() {
                               }}
                             >
                               <RefreshCw className={`h-3 w-3 ${busy === existing.id ? "animate-spin" : ""}`} /> Sync
+                            </button>
+                            <button
+                              className="btn px-2 py-1 text-2xs"
+                              disabled={busy === `reconnect:${existing.id}`}
+                              title="Re-run the handshake for an expired key or session"
+                              onClick={() => void reconnectConnector(existing.id)}
+                            >
+                              <PlugZap
+                                className={`h-3 w-3 ${busy === `reconnect:${existing.id}` ? "animate-pulse" : ""}`}
+                              />
+                              Reconnect
                             </button>
                             <button
                               className="btn px-2 py-1 text-2xs"

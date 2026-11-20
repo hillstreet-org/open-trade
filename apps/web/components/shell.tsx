@@ -12,7 +12,6 @@ import {
   ChevronsLeft,
   ChevronsRight,
   Coins,
-  Cpu,
   FlaskConical,
   LayoutDashboard,
   LineChart,
@@ -41,6 +40,12 @@ import type { User } from "@/lib/types";
  * Providers, Profile & password and Settings live in the account menu in the
  * sidebar footer (see `AccountMenu`), so they are one click away without
  * occupying the navigation. The bell in the top bar opens notifications.
+ *
+ * AI Providers is the case that used to break this rule: it appeared both here
+ * and in the account menu, pointing at two different pages that managed the
+ * same rows. It now lives only in the account menu (`/settings/ai-providers`),
+ * because provider keys are account configuration, not day-to-day trading
+ * navigation - they are set up once and then left alone.
  */
 type NavItem = {
   href: string;
@@ -64,7 +69,6 @@ const NAV: { group: string; items: NavItem[] }[] = [
     items: [
       { href: "/agent", label: "AI Agent", icon: Bot },
       { href: "/agent/layer", label: "Agent Layer", icon: Sparkles },
-      { href: "/ai-providers", label: "AI Providers", icon: Cpu },
       { href: "/research", label: "Strategy Research", icon: FlaskConical },
       { href: "/risk", label: "Risk Monitoring", icon: ShieldAlert },
       { href: "/journal", label: "Trade Journal", icon: BookOpen },
