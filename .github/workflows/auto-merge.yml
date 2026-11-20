@@ -13,13 +13,14 @@ name: Auto-merge on green CI
 # workflow and it looped (26 runs on a single merge). `workflow_run` is scoped
 # to the CI workflow by name, so it cannot re-trigger itself.
 #
-# Downstream dispatch (this also matters):
-#   A merge performed with the repository GITHUB_TOKEN does NOT trigger `push`
-#   workflows. GitHub suppresses runs for events created by that token to stop
-#   recursion, so an auto-merge used to land on main with no CI run and no
-#   docker-publish/deploy run, leaving production on the previous commit.
-#   The merge step therefore dispatches ci.yml and docker-publish.yml
-#   explicitly; `workflow_dispatch` is not subject to that suppression.
+# Implementation note (this matters):
+#   Every step here is `actions/github-script`, not bash + `gh`. The previous
+#   revision rewrote the steps as bash calling the `gh` CLI; that form has
+#   never succeeded on this repository - run 44686826133 failed in "Resolve the
+#   pull request" after 13s, before any gate ran - while the github-script form
+#   it replaced passed that same step (run 44661310618). `gh` is used nowhere
+#   else in this repo. github-script also gives typed API errors instead of a
+#   bare non-zero exit, so a failure here is diagnosable.
 #
 # Safety properties kept:
 #   * only ever merges into `main`
@@ -32,8 +33,8 @@ name: Auto-merge on green CI
 #   * a merge to `main` triggers docker-publish.yml, which deploys to Railway
 #
 # Refusals must not look like successes (this also matters):
-#   Every refusal below used to `exit 0`, which marks the *step* green. The
-#   merge step was gated on the PR number alone, so a refused PR - red CI, no
+#   Every refusal used to `exit 0`, which marks the *step* green. The merge
+#   step was gated on the PR number alone, so a refused PR - red CI, no
 #   "CI OK", a draft, a fork, a non-main base - fell straight through and was
 #   merged anyway. Each gate now records `proceed=false` and the merge step
 #   requires `proceed == 'true'` from both of them. The gate is strictly
@@ -64,126 +65,186 @@ jobs:
       github.event_name == 'pull_request' ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
     steps:
-      - name: Resolve the pull request
+      - name: Resolve the pull request and apply the guards
         id: pr
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            number="${{ github.event.pull_request.number }}"
-          else
-            number="$(jq -r '.workflow_run.pull_requests[0].number // empty' "$GITHUB_EVENT_PATH")"
-          fi
-          if [ -z "$number" ]; then
-            echo "No pull request associated with this event; nothing to merge."
-            echo "number=" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "number=$number" >> "$GITHUB_OUTPUT"
-          gh pr view "$number" --json number,title,isDraft,headRefName,baseRefName,mergeable,headRefOid \
-            --repo "$GITHUB_REPOSITORY"
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
 
-      - name: Refuse drafts, forks and non-main targets
-        id: guard
-        if: steps.pr.outputs.number != ''
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          n="${{ steps.pr.outputs.number }}"
-          base="$(gh pr view "$n" --json baseRefName -q .baseRefName --repo "$GITHUB_REPOSITORY")"
-          draft="$(gh pr view "$n" --json isDraft -q .isDraft --repo "$GITHUB_REPOSITORY")"
-          head_repo="$(gh pr view "$n" --json headRepositoryOwner -q .headRepositoryOwner.login --repo "$GITHUB_REPOSITORY")"
-          # A refusal must not look like a success. `exit 0` marks the *step*
-          # green, and the merge step is gated on the PR number alone, so a
-          # refused PR used to fall through and be merged anyway. Every refusal
-          # now records proceed=false and the merge step requires it.
-          if [ "$base" != "main" ]; then echo "base is $base, not main - refusing"; echo "proceed=false" >> "$GITHUB_OUTPUT"; exit 0; fi
-          if [ "$draft" = "true" ]; then echo "draft - refusing"; echo "proceed=false" >> "$GITHUB_OUTPUT"; exit 0; fi
-          if [ "$head_repo" != "${{ github.repository_owner }}" ]; then echo "fork - refusing"; echo "proceed=false" >> "$GITHUB_OUTPUT"; exit 0; fi
-          echo "proceed=true" >> "$GITHUB_OUTPUT"
+            // A `workflow_run` event carries no pull request, so resolve it
+            // from the head SHA. A `pull_request` event carries the number.
+            let number = context.payload.pull_request?.number;
+            if (!number) {
+              const sha = context.payload.workflow_run?.head_sha;
+              if (!sha) {
+                core.notice('No pull request and no head SHA; nothing to do.');
+                return;
+              }
+              const { data } = await github.rest.pulls.list({
+                owner, repo, state: 'open', base: 'main', per_page: 100,
+              });
+              const match = data.find((p) => p.head.sha === sha);
+              if (!match) {
+                core.notice(`No open pull request for ${sha}; nothing to do.`);
+                return;
+              }
+              number = match.number;
+            }
+
+            // Guards, applied to the resolved PR rather than to the event.
+            // Every refusal sets proceed=false; the merge step requires it.
+            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number });
+            if (pr.state !== 'open') {
+              core.notice(`PR #${number} is ${pr.state}; nothing to merge.`);
+              core.setOutput('proceed', 'false');
+              return;
+            }
+            if (pr.draft) {
+              core.notice(`PR #${number} is a draft; not merging.`);
+              core.setOutput('proceed', 'false');
+              return;
+            }
+            if (pr.base.ref !== 'main') {
+              core.notice(`PR #${number} targets ${pr.base.ref}, not main; not merging.`);
+              core.setOutput('proceed', 'false');
+              return;
+            }
+            if (pr.head.repo.full_name !== `${owner}/${repo}`) {
+              core.notice(`PR #${number} comes from a fork; its CI is not evidence about this repo.`);
+              core.setOutput('proceed', 'false');
+              return;
+            }
+
+            core.setOutput('number', String(number));
+            core.setOutput('proceed', 'true');
+            core.info(`PR #${number} passed the guards.`);
 
       - name: Wait for "CI OK" to be green on the exact head SHA
-        id: wait
-        if: steps.pr.outputs.number != ''
+        id: gate
+        if: steps.pr.outputs.proceed == 'true'
+        uses: actions/github-script@v9
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          n="${{ steps.pr.outputs.number }}"
-          sha="$(gh pr view "$n" --json headRefOid -q .headRefOid --repo "$GITHUB_REPOSITORY")"
-          echo "head SHA: $sha"
-          green=0
-          for attempt in $(seq 1 60); do
-            pending=0
-            failed=0
-            ci_ok=""
-            # Tab-separated and read with IFS=$'\t'. Check names contain spaces
-            # ("CI OK", "Python lint & tests"), so the previous default
-            # whitespace split turned "CI OK completed success" into
-            # name="CI" status="OK" conclusion="completed" - the gate then never
-            # saw a completed check and spun until it timed out.
-            while IFS=$'\t' read -r name status conclusion; do
-              [ -z "$name" ] && continue
-              # Skip this workflow's own check runs. The gate is itself a check
-              # run on the same SHA, so counting it means waiting for itself.
-              # That self-deadlock is what burned 90 minutes on run 44661310618.
-              case "$name" in
-                "Auto-merge when CI is green"|"Auto-merge (verified)") continue ;;
-              esac
-              if [ "$status" != "completed" ]; then pending=$((pending+1)); continue; fi
-              case "$conclusion" in
-                success|neutral|skipped) ;;
-                *) failed=$((failed+1)); echo "FAILED: $name -> $conclusion" ;;
-              esac
-              if [ "$name" = "CI OK" ]; then ci_ok="$conclusion"; fi
-            done < <(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs?per_page=100" \
-                       --jq '.check_runs[] | "\(.name)\t\(.status)\t\(.conclusion)"')
-            if [ "$failed" -gt 0 ]; then echo "CI is red; not merging."; echo "proceed=false" >> "$GITHUB_OUTPUT"; exit 0; fi
-            # Fail closed. An empty check-run list used to count as "all green",
-            # so a PR whose CI had not started yet was merged unverified.
-            if [ -z "$ci_ok" ]; then
-              echo "attempt $attempt: no \"CI OK\" check run on $sha yet"
-            elif [ "$ci_ok" != "success" ]; then
-              echo "\"CI OK\" concluded \"$ci_ok\"; not merging."
-              echo "proceed=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            elif [ "$pending" -eq 0 ]; then
-              echo "All checks green and \"CI OK\" passed."
-              green=1
-              break
-            else
-              echo "attempt $attempt: $pending check(s) still running"
-            fi
-            sleep 20
-          done
-          if [ "$green" -ne 1 ]; then
-            echo "Checks did not all finish in time; leaving the PR open."
-            echo "proceed=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "proceed=true" >> "$GITHUB_OUTPUT"
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const pull_number = Number(process.env.PR_NUMBER);
+            const deadline = Date.now() + 90 * 60 * 1000;
+            let last = 'no "CI OK" check run seen yet';
+
+            // This workflow's own check runs are on the same SHA. Counting them
+            // means waiting for ourselves, which is what burned 90 minutes on
+            // run 44661310618.
+            const SELF = new Set(['Auto-merge when CI is green', 'Auto-merge (verified)']);
+
+            while (Date.now() < deadline) {
+              const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number });
+              if (pr.state !== 'open') {
+                core.notice(`PR #${pull_number} is ${pr.state}; nothing to merge.`);
+                core.setOutput('proceed', 'false');
+                return;
+              }
+              if (pr.draft) {
+                core.notice(`PR #${pull_number} is a draft; not merging.`);
+                core.setOutput('proceed', 'false');
+                return;
+              }
+              const sha = pr.head.sha;
+
+              // `listForRef` is the REST method; `listCheckRunsForRef` is the
+              // name of the octokit *plugin* method and does not exist on
+              // `github.rest.checks`, so calling it throws.
+              const { data } = await github.rest.checks.listForRef({
+                owner, repo, ref: sha, per_page: 100,
+              });
+              const runs = (data.check_runs || []).filter((r) => !SELF.has(r.name));
+
+              const failed = runs.filter(
+                (r) => r.status === 'completed' && !['success', 'neutral', 'skipped'].includes(r.conclusion)
+              );
+              if (failed.length > 0) {
+                core.setFailed(
+                  `CI is red on ${sha}: ${failed.map((r) => `${r.name}=${r.conclusion}`).join(', ')}; not merging.`
+                );
+                core.setOutput('proceed', 'false');
+                return;
+              }
+
+              const pending = runs.filter((r) => r.status !== 'completed');
+              const ciOk = runs.find((r) => r.name === 'CI OK');
+
+              // Fail closed. An empty check-run list used to count as "all
+              // green", so a PR whose CI had not started yet was merged
+              // unverified.
+              if (!ciOk) {
+                last = 'no "CI OK" check run yet';
+              } else if (ciOk.status !== 'completed') {
+                last = `CI OK ${ciOk.status}`;
+              } else if (ciOk.conclusion !== 'success') {
+                core.setFailed(`"CI OK" concluded "${ciOk.conclusion}" on ${sha}; refusing to merge.`);
+                core.setOutput('proceed', 'false');
+                return;
+              } else if (pending.length === 0) {
+                core.info(`All checks green and "CI OK" passed on ${sha}.`);
+                core.setOutput('sha', sha);
+                core.setOutput('proceed', 'true');
+                return;
+              } else {
+                last = `${pending.length} check(s) still running`;
+              }
+
+              core.info(`Waiting: ${last}`);
+              await new Promise((resolve) => setTimeout(resolve, 30000));
+            }
+
+            core.setFailed(`Timed out waiting for "CI OK" (last seen: ${last}).`);
+            core.setOutput('proceed', 'false');
 
       - name: Re-read the head SHA and merge
         id: merge
-        if: >-
-          steps.pr.outputs.number != '' &&
-          steps.guard.outputs.proceed == 'true' &&
-          steps.wait.outputs.proceed == 'true'
+        if: steps.pr.outputs.proceed == 'true' && steps.gate.outputs.proceed == 'true'
+        uses: actions/github-script@v9
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          n="${{ steps.pr.outputs.number }}"
-          sha_now="$(gh pr view "$n" --json headRefOid -q .headRefOid --repo "$GITHUB_REPOSITORY")"
-          echo "merging $n at $sha_now"
-          if ! gh pr merge "$n" --squash --delete-branch --repo "$GITHUB_REPOSITORY"; then
-            echo "merge refused (likely not mergeable yet); leaving the PR open."
-            echo "merged=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "merged=true" >> "$GITHUB_OUTPUT"
+          VERIFIED_SHA: ${{ steps.gate.outputs.sha }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const pull_number = Number(process.env.PR_NUMBER);
+            const sha = process.env.VERIFIED_SHA;
+
+            // The head may have moved while we waited. Never merge a commit
+            // that was not the one CI verified.
+            const { data: fresh } = await github.rest.pulls.get({ owner, repo, pull_number });
+            if (fresh.head.sha !== sha) {
+              core.setFailed(`PR head moved from ${sha} to ${fresh.head.sha}; a fresh run is required.`);
+              return;
+            }
+            if (fresh.mergeable === false) {
+              core.setFailed('PR is not mergeable (conflicts); refusing to merge.');
+              return;
+            }
+
+            // Re-read the check run immediately before merging: the state we
+            // saw a moment ago is not a guarantee about right now.
+            const { data: checks } = await github.rest.checks.listForRef({
+              owner, repo, ref: sha, per_page: 100,
+            });
+            const ok = (checks.check_runs || []).filter((r) => r.name === 'CI OK');
+            if (ok.length === 0 || ok[0].conclusion !== 'success') {
+              core.setFailed(`"CI OK" is not green on ${sha}; refusing to merge.`);
+              return;
+            }
+
+            await github.rest.pulls.merge({
+              owner, repo, pull_number, sha, merge_method: 'squash',
+            });
+            core.setOutput('merged', 'true');
+            core.info(`Merged #${pull_number} at ${sha} after "CI OK" passed.`);
 
       # A merge performed with the repository GITHUB_TOKEN does NOT trigger
       # `push` workflows: GitHub suppresses runs for events created by that
@@ -191,16 +252,16 @@ jobs:
       # no CI run and no docker-publish/deploy run, and production stays on the
       # previous commit. `workflow_dispatch` is not subject to that
       # suppression, and it is the only way to start them without a PAT.
-      #
-      # CI is dispatched first so the deploy gate finds a "CI OK" check run on
-      # the merge commit. That gate polls for up to 90 minutes, so the two
-      # dispatches do not need any ordering beyond that.
       - name: Dispatch CI and deploy for the merge commit
         if: steps.merge.outputs.merged == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          gh workflow run ci.yml --ref main --repo "$GITHUB_REPOSITORY"
-          gh workflow run docker-publish.yml --ref main --repo "$GITHUB_REPOSITORY"
-          echo "Dispatched CI and docker-publish on main."
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            for (const workflow_id of ['ci.yml', 'docker-publish.yml']) {
+              await github.rest.actions.createWorkflowDispatch({
+                owner, repo, workflow_id, ref: 'main',
+              });
+              core.info(`Dispatched ${workflow_id} on main.`);
+            }
