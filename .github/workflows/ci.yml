@@ -6,8 +6,20 @@ name: CI
 on:
   push:
     branches: [main, develop]
+  # No `branches:` filter on pull_request, deliberately.
+  #
+  # With `branches: [main, develop]` a pull request whose base is another
+  # feature branch - a stacked PR - triggered no CI at all. PR #97 (base
+  # fix/composio-v3-paper-mode-login) is the concrete case: its only check
+  # runs were CodeRabbit and the auto-merge guard, so the 7 failing tests it
+  # exists to fix were never executed, and the "CI OK" gate it needs could
+  # never be produced. A stacked PR is exactly where a fix is least reviewed,
+  # so it is the last place to skip the gate.
+  #
+  # The gate itself is unchanged: every job below still runs, and `ci-ok`
+  # still fails unless all of them succeed. Only the set of PRs it applies to
+  # is widened.
   pull_request:
-    branches: [main, develop]
   workflow_dispatch:
 
 concurrency:
