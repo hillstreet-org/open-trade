@@ -347,16 +347,23 @@ jobs:
             exit 1
           fi
           APP="${PUBLIC_APP_URL%/}"
+          # "/" answers 307 to /market, so a probe that does not follow
+          # redirects reported a healthy app as down on every deploy. Follow
+          # the redirect, and still gate on a real page rather than a bare
+          # status code: final status 200 AND a non-empty body, so a redirect
+          # to an error page cannot pass.
           for i in $(seq 1 30); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' "$APP" || echo 000)
-            if [ "$code" = "200" ]; then
-              echo "Web app answered 200 after ${i} attempt(s)."
+            res=$(curl -sL --max-redirs 3 -o /dev/null -w '%{http_code} %{size_download}' "$APP" || echo "000 0")
+            code=${res%% *}
+            size=${res##* }
+            if [ "$code" = "200" ] && [ "${size:-0}" -gt 0 ]; then
+              echo "Web app served ${size} bytes with 200 after ${i} attempt(s)."
               exit 0
             fi
-            echo "waiting for web app ($i/30), last status $code..."
+            echo "waiting for web app ($i/30), last status $code (${size:-0} bytes)..."
             sleep 10
           done
-          echo "::error::Web app did not return 200"
+          echo "::error::Web app did not serve a 200 page"
           exit 1
 
       - name: Deployment record
