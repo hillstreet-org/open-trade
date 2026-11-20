@@ -50,6 +50,7 @@ LIVE_TRADING_DENYLIST: tuple[str, ...] = (
     "private_key",
     "api_secret",
     "enable_live_trading",
+    "live_order",
 )
 
 #: The only effects a tool may declare. ``live`` is intentionally absent.
