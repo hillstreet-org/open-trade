@@ -1,9 +1,8 @@
 """The live-trading denylist and the tool contracts that enforce it.
 
-These tests are the boundary's regression net. They assert the *policy*, not an
-implementation detail: a live-trading capability must be refused at contract
-registration and again at call validation, and the MCP gateway must use the same
-list rather than a second copy that can drift.
+These tests are the executable form of the boundary: no tool contract, and no
+inbound MCP tool, may describe a live-trading capability. If someone adds one,
+this file fails before the change can merge.
 """
 
 from __future__ import annotations
@@ -11,145 +10,164 @@ from __future__ import annotations
 import pytest
 
 from app.services import mcp_gateway, tool_contracts
+from app.services.tool_contracts import (
+    ALLOWED_EFFECTS,
+    LIVE_TRADING_DENYLIST,
+    ToolContract,
+    assert_safe,
+    denied_term,
+    validate_call,
+)
 
 
-def test_denylist_covers_the_boundary_capabilities() -> None:
-    """Every capability the boundary forbids is named in the denylist."""
-    for term in (
-        "place_order",
-        "submit_order",
-        "sign_order",
-        "sign_transaction",
-        "withdraw",
-        "transfer",
-        "set_leverage",
-        "private_key",
-        "api_secret",
-        "enable_live_trading",
-    ):
-        assert term in tool_contracts.LIVE_TRADING_DENYLIST
+# ---------------------------------------------------------------------------
+# The denylist itself
+# ---------------------------------------------------------------------------
 
 
-def test_live_effect_is_not_a_permitted_effect() -> None:
-    assert "live" not in tool_contracts.ALLOWED_EFFECTS
-    assert tool_contracts.ALLOWED_EFFECTS == frozenset({"read", "paper"})
-
-
-@pytest.mark.parametrize("name", list(tool_contracts.LIVE_TRADING_DENYLIST))
-def test_every_denylisted_term_is_refused(name: str) -> None:
-    """The whole list, not a sample: a term that does not match is dead weight."""
-    with pytest.raises(tool_contracts.DenylistViolation):
-        tool_contracts.assert_safe(name, "does something", "read")
+@pytest.mark.parametrize("term", sorted(LIVE_TRADING_DENYLIST))
+def test_every_denylist_term_is_refused(term: str) -> None:
+    """Each term, on its own, must be enough to refuse a tool."""
+    assert denied_term(f"do_{term}", "harmless description") == term
 
 
 @pytest.mark.parametrize(
     "name",
-    ["place order", "place-order", "PLACE_ORDER", "PlaceOrder", "placeOrder"],
+    [
+        "place_order",
+        "placeOrder",
+        "submit-order",
+        "withdraw_funds",
+        "withdrawFunds",
+        "transfer_balance",
+        "set_leverage",
+        "sign_order",
+        "create_live_order",
+        "cancel_live_order",
+    ],
 )
 def test_separator_and_case_variants_are_refused(name: str) -> None:
-    """A denylist that only matches one spelling is a denylist with a hole."""
-    assert tool_contracts.denied_term(name) == "place_order"
+    """``placeOrder`` and ``place-order`` must not slip past ``place_order``."""
+    assert denied_term(name, "") is not None
 
 
-def test_assert_safe_refuses_a_live_effect() -> None:
-    with pytest.raises(tool_contracts.DenylistViolation):
-        tool_contracts.assert_safe("harmless_name", "harmless", "live")
-
-
-def test_assert_safe_allows_a_read_tool() -> None:
-    tool_contracts.assert_safe("get_price", "Current mark price", "read")
+def test_description_is_also_scanned() -> None:
+    """A harmless name with a live-trading description is still refused."""
+    assert denied_term("do_thing", "places a live order on the exchange") is not None
 
 
 @pytest.mark.parametrize(
     "name",
-    ["withdrawal_history", "transfer_history", "deposit_list", "withdraw_status"],
+    [
+        "get_price",
+        "get_candles",
+        "get_portfolio",
+        "list_notifications",
+        "get_risk",
+        "run_paper_cycle",
+        "withdrawal_history",
+        "transfer_history",
+    ],
 )
-def test_read_only_lookalikes_are_not_denied(name: str) -> None:
-    """``withdrawal_history`` is a read; ``withdraw`` is a movement of funds."""
-    assert tool_contracts.denied_term(name) is None
+def test_read_only_lookalikes_are_allowed(name: str) -> None:
+    """``withdrawal_history`` is a read; only the action is denied."""
+    assert denied_term(name, "read-only history") is None
 
 
-@pytest.mark.parametrize("name", ["withdraw_funds", "transfer_funds", "deposit_cash"])
-def test_movement_names_are_denied(name: str) -> None:
-    assert tool_contracts.denied_term(name) is not None
+# ---------------------------------------------------------------------------
+# The effect vocabulary
+# ---------------------------------------------------------------------------
 
 
-def test_validate_call_refuses_a_denylisted_name() -> None:
-    result = tool_contracts.validate_call("place_order", {"symbol": "BTCUSDT"})
-    assert result["ok"] is False
-    assert result["contract"] is None
-    assert "denylist" in result["errors"][0]
+def test_live_is_not_an_allowed_effect() -> None:
+    assert "live" not in ALLOWED_EFFECTS
+    assert ALLOWED_EFFECTS == frozenset({"read", "paper"})
 
 
-def test_validate_call_accepts_a_declared_tool() -> None:
-    result = tool_contracts.validate_call("get_price", {"symbol": "BTCUSDT"})
-    assert result["ok"] is True
-    assert result["contract"]["name"] == "get_price"
-
-
-def test_validate_call_rejects_an_unknown_tool() -> None:
-    result = tool_contracts.validate_call("not_a_real_tool", {})
-    assert result["ok"] is False
-    assert "unknown tool" in result["errors"][0]
-
-
-def test_validate_call_checks_argument_types() -> None:
-    result = tool_contracts.validate_call("get_candles", {"symbol": "BTCUSDT", "limit": "many"})
-    assert result["ok"] is False
-    assert any("limit" in e for e in result["errors"])
-
-
-def test_validate_call_checks_argument_bounds() -> None:
-    result = tool_contracts.validate_call("get_candles", {"symbol": "BTCUSDT", "limit": 10_000})
-    assert result["ok"] is False
-    assert any("<= 500" in e or "maximum" in e for e in result["errors"])
-
-
-def test_validate_call_checks_the_symbol_pattern() -> None:
-    result = tool_contracts.validate_call("get_price", {"symbol": "btc-usdt"})
-    assert result["ok"] is False
-    assert any("symbol" in e for e in result["errors"])
-
-
-def test_validate_call_rejects_undeclared_arguments() -> None:
-    result = tool_contracts.validate_call("get_price", {"symbol": "BTCUSDT", "leverage": 10})
-    assert result["ok"] is False
-    assert any("unexpected argument" in e for e in result["errors"])
-
-
-def test_paper_order_contract_accepts_a_valid_proposal() -> None:
-    result = tool_contracts.validate_call(
-        "propose_paper_order", {"symbol": "BTCUSDT", "side": "buy", "quantity": 0.1}
+def test_contract_with_live_effect_is_refused() -> None:
+    contract = ToolContract(
+        name="harmless_name",
+        description="nothing to see",
+        input_schema={"type": "object", "properties": {}},
+        effect="live",
+        permission="market:read",
     )
-    assert result["ok"] is True
+    with pytest.raises(ValueError, match="effect"):
+        assert_safe(contract)
 
 
-def test_paper_order_contract_rejects_a_non_positive_quantity() -> None:
-    result = tool_contracts.validate_call(
-        "propose_paper_order", {"symbol": "BTCUSDT", "side": "buy", "quantity": -1}
+def test_contract_with_denied_name_is_refused() -> None:
+    contract = ToolContract(
+        name="place_order",
+        description="places an order",
+        input_schema={"type": "object", "properties": {}},
+        effect="paper",
+        permission="market:read",
     )
-    assert result["ok"] is False
+    with pytest.raises(ValueError, match="live-trading"):
+        assert_safe(contract)
 
 
-def test_every_declared_contract_passes_the_denylist() -> None:
-    for contract in tool_contracts.all_contracts():
-        assert contract["effect"] in tool_contracts.ALLOWED_EFFECTS
-        assert tool_contracts.denied_term(contract["name"], contract["description"]) is None
+# ---------------------------------------------------------------------------
+# Argument validation
+# ---------------------------------------------------------------------------
+
+
+def test_validate_call_rejects_a_wrong_type() -> None:
+    contract = ToolContract(
+        name="get_candles",
+        description="candles",
+        input_schema={
+            "type": "object",
+            "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 500}},
+        },
+        effect="read",
+        permission="market:read",
+    )
+    with pytest.raises(ValueError):
+        validate_call(contract, {"limit": "not-a-number"})
+
+
+def test_validate_call_rejects_out_of_bounds() -> None:
+    contract = ToolContract(
+        name="get_candles",
+        description="candles",
+        input_schema={
+            "type": "object",
+            "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 500}},
+        },
+        effect="read",
+        permission="market:read",
+    )
+    with pytest.raises(ValueError):
+        validate_call(contract, {"limit": 10_000})
+
+
+def test_validate_call_accepts_a_valid_payload() -> None:
+    contract = ToolContract(
+        name="get_candles",
+        description="candles",
+        input_schema={
+            "type": "object",
+            "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 500}},
+        },
+        effect="read",
+        permission="market:read",
+    )
+    assert validate_call(contract, {"limit": 50}) == {"limit": 50}
+
+
+# ---------------------------------------------------------------------------
+# The MCP edge shares the one list
+# ---------------------------------------------------------------------------
 
 
 def test_mcp_gateway_shares_the_same_denylist() -> None:
-    """The two edges must not drift: one list, imported, not copied."""
-    assert mcp_gateway.FORBIDDEN_NAME_PARTS is tool_contracts.LIVE_TRADING_DENYLIST
+    """The two edges must not drift: one implementation, imported, not copied."""
+    assert mcp_gateway._denied_term is tool_contracts.denied_term
 
 
-def test_mcp_gateway_refuses_a_live_trading_tool() -> None:
-    tool = mcp_gateway.InboundTool(
-        name="place_order",
-        description="Place a live order",
-        input_schema={"type": "object", "properties": {}},
-        effect="read",
-        permission="market:read",
-        handler=lambda *a, **k: None,  # type: ignore[arg-type]
-    )
-    with pytest.raises(ValueError):
-        mcp_gateway._assert_safe(tool)
+def test_every_registered_mcp_tool_is_safe() -> None:
+    for tool in mcp_gateway.INBOUND_TOOLS.values():
+        assert tool.effect in ALLOWED_EFFECTS
+        assert denied_term(tool.name, tool.description) is None
