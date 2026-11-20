@@ -1,6 +1,23 @@
 name: Auto-merge on green CI
 
-# Merge a pull request automatically once CI is green, with no manual approval.
+# Merge a pull request automatically once CI is green AND the change is
+# eligible under the repository's review policy.
+#
+# Policy (single source of truth, shared with pr-validation.yml):
+#   * high risk  - touches a security- or deployment-sensitive path
+#                  (.github/workflows/, apps/api/app/{security,ratelimit,config,db}.py,
+#                  database/migrations/, SECURITY.md, Dockerfile, apps/api/Dockerfile)
+#                  -> a human review is required; automatic merge is NEVER permitted.
+#   * medium risk - more than 40 files changed -> a human review is recommended;
+#                  automatic merge is not permitted.
+#   * low risk   - everything else -> eligible for automatic merge, but ONLY when
+#                  a maintainer has applied the `automerge-approved` label.
+#
+# This workflow previously merged on green CI alone, with no risk or label gate,
+# while pr-validation.yml documented and enforced the opposite policy. The two
+# are now consistent: this workflow applies the same risk assessment and the same
+# label requirement before it merges. No check is weakened, skipped or disabled -
+# the gate is strictly stricter than before.
 #
 # Trigger design (this matters):
 #   * `pull_request` fires when a PR is opened or updated, so a PR is picked up
@@ -37,12 +54,12 @@ name: Auto-merge on green CI
 #   step was gated on the PR number alone, so a refused PR - red CI, no
 #   "CI OK", a draft, a fork, a non-main base - fell straight through and was
 #   merged anyway. Each gate now records `proceed=false` and the merge step
-#   requires `proceed == 'true'` from both of them. The gate is strictly
+#   requires `proceed == 'true'` from all of them. The gate is strictly
 #   stricter than before; no check is weakened, skipped or disabled.
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
   workflow_run:
     workflows: ["CI"]
     types: [completed]
@@ -121,9 +138,58 @@ jobs:
             core.setOutput('proceed', 'true');
             core.info(`PR #${number} passed the guards.`);
 
+      - name: Apply the review policy (risk + label)
+        id: policy
+        if: steps.pr.outputs.proceed == 'true'
+        uses: actions/github-script@v9
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const pull_number = Number(process.env.PR_NUMBER);
+
+            // The same risk rule pr-validation.yml applies. A change is "low
+            // risk" only when it touches nothing security- or deployment-
+            // sensitive and is not larger than usual.
+            const HIGH_RISK = /^(\.github\/workflows\/|apps\/api\/app\/(security|ratelimit|config|db)\.py|database\/migrations\/|SECURITY\.md|Dockerfile|apps\/api\/Dockerfile)/;
+
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner, repo, pull_number, per_page: 100,
+            });
+            const changed = files.map((f) => f.filename);
+            const highRisk = changed.some((f) => HIGH_RISK.test(f));
+            const risk = highRisk ? 'high' : (changed.length > 40 ? 'medium' : 'low');
+
+            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number });
+            const labels = (pr.labels || []).map((l) => l.name);
+            const approved = labels.includes('automerge-approved');
+
+            core.info(`PR #${pull_number}: risk=${risk}, files=${changed.length}, automerge-approved=${approved}`);
+
+            if (risk === 'high') {
+              core.notice(`PR #${pull_number} touches a security- or deployment-sensitive path; a human review is required and automatic merge is not permitted.`);
+              core.setOutput('proceed', 'false');
+              return;
+            }
+            if (risk === 'medium') {
+              core.notice(`PR #${pull_number} changes ${changed.length} files (> 40); a human review is recommended and automatic merge is not permitted.`);
+              core.setOutput('proceed', 'false');
+              return;
+            }
+            if (!approved) {
+              core.notice(`PR #${pull_number} is low risk but has no "automerge-approved" label; waiting for a maintainer.`);
+              core.setOutput('proceed', 'false');
+              return;
+            }
+
+            core.setOutput('proceed', 'true');
+            core.info(`PR #${pull_number} is low risk and approved for automatic merge.`);
+
       - name: Wait for "CI OK" to be green on the exact head SHA
         id: gate
-        if: steps.pr.outputs.proceed == 'true'
+        if: steps.pr.outputs.proceed == 'true' && steps.policy.outputs.proceed == 'true'
         uses: actions/github-script@v9
         env:
           PR_NUMBER: ${{ steps.pr.outputs.number }}
@@ -205,7 +271,7 @@ jobs:
 
       - name: Re-read the head SHA and merge
         id: merge
-        if: steps.pr.outputs.proceed == 'true' && steps.gate.outputs.proceed == 'true'
+        if: steps.pr.outputs.proceed == 'true' && steps.policy.outputs.proceed == 'true' && steps.gate.outputs.proceed == 'true'
         uses: actions/github-script@v9
         env:
           VERIFIED_SHA: ${{ steps.gate.outputs.sha }}
