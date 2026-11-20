@@ -163,16 +163,35 @@ jobs:
         env:
           API_URL: ${{ vars.PUBLIC_API_URL }}
         run: |
+          set -euo pipefail
           if [ -z "$API_URL" ]; then
-            echo "::warning::API URL not set; skipping post-rollback health check."
-            exit 0
+            echo "::error::API URL not set; cannot verify the rollback."
+            exit 1
           fi
+          # PUBLIC_API_URL already ends in /api/v1 in this repo, so appending
+          # /api/v1 again produced /api/v1/api/v1/health, which answers 404.
+          # The post-rollback check therefore could never pass. Normalise
+          # either form so the path is never doubled.
+          API="${API_URL%/}"
+          case "$API" in */api/v1) ;; *) API="$API/api/v1";; esac
           for i in $(seq 1 20); do
-            if curl -fsS "$API_URL/api/v1/health" > health.json; then
+            if curl -fsS "$API/health" > health.json; then
               cat health.json
-              echo "Health OK after rollback"
-              exit 0
+              # Gate on the payload, not just HTTP 200: /health answers 200
+              # even when status is "degraded".
+              if python3 -c "
+          import json, sys
+          d = json.load(open('health.json'))
+          ok = d.get('status') == 'ok' and d.get('database', {}).get('ok') is True
+          print('health ok:', ok)
+          sys.exit(0 if ok else 1)
+          "; then
+                echo "Health OK after rollback"
+                exit 0
+              fi
+              echo "waiting: health not ok yet"
             fi
+            echo "waiting for service after rollback ($i/20)..."
             sleep 15
           done
           echo "::error::Service still unhealthy after rollback — escalate."
