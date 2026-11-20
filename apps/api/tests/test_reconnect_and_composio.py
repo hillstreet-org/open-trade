@@ -14,6 +14,8 @@ answers 409 instead of pretending the user has no apps.
 
 from __future__ import annotations
 
+import pytest
+
 from app.services import ai_providers as svc
 from app.services import composio
 
@@ -102,7 +104,12 @@ def test_reconnect_without_key_needs_key(client, trader):
     r = client.post(
         "/api/v1/ai-providers",
         headers=trader["headers"],
-        json={"provider": "openai_compatible", "display_name": "No key", "model_list": ["m"]},
+        json={
+            "provider": "openai_compatible",
+            "display_name": "No key",
+            "api_key": "sk-test-key-123",
+            "model_list": ["m"],
+        },
     )
     assert r.status_code in (200, 201), r.text
     provider = r.json()
