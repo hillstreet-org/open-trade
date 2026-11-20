@@ -23,7 +23,10 @@ name: Auto-merge on green CI
 #
 # Safety properties kept:
 #   * only ever merges into `main`
-#   * only when every check on the exact head SHA is green
+#   * only when a "CI OK" check run is present and green on the exact head SHA
+#     (fail closed: no "CI OK" means no merge)
+#   * this workflow's own check runs are excluded from that count, so the gate
+#     cannot wait on itself
 #   * the head SHA is re-read immediately before merging
 #   * drafts, forks and unmergeable PRs are refused
 #   * a merge to `main` triggers docker-publish.yml, which deploys to Railway
@@ -87,7 +90,7 @@ jobs:
           if [ "$draft" = "true" ]; then echo "draft - refusing"; exit 0; fi
           if [ "$head_repo" != "${{ github.repository_owner }}" ]; then echo "fork - refusing"; exit 0; fi
 
-      - name: Wait for every check to be green on the exact head SHA
+      - name: Wait for "CI OK" to be green on the exact head SHA
         if: steps.pr.outputs.number != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -100,18 +103,43 @@ jobs:
           for attempt in $(seq 1 60); do
             pending=0
             failed=0
-            while read -r name status conclusion; do
+            ci_ok=""
+            # Tab-separated and read with IFS=$'\t'. Check names contain spaces
+            # ("CI OK", "Python lint & tests"), so the previous default
+            # whitespace split turned "CI OK completed success" into
+            # name="CI" status="OK" conclusion="completed" - the gate then never
+            # saw a completed check and spun until it timed out.
+            while IFS=$'\t' read -r name status conclusion; do
               [ -z "$name" ] && continue
+              # Skip this workflow's own check runs. The gate is itself a check
+              # run on the same SHA, so counting it means waiting for itself.
+              # That self-deadlock is what burned 90 minutes on run 44661310618.
+              case "$name" in
+                "Auto-merge when CI is green"|"Auto-merge (verified)") continue ;;
+              esac
               if [ "$status" != "completed" ]; then pending=$((pending+1)); continue; fi
               case "$conclusion" in
                 success|neutral|skipped) ;;
                 *) failed=$((failed+1)); echo "FAILED: $name -> $conclusion" ;;
               esac
+              if [ "$name" = "CI OK" ]; then ci_ok="$conclusion"; fi
             done < <(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs?per_page=100" \
-                       --jq '.check_runs[] | "\(.name) \(.status) \(.conclusion)"')
+                       --jq '.check_runs[] | "\(.name)\t\(.status)\t\(.conclusion)"')
             if [ "$failed" -gt 0 ]; then echo "CI is red; not merging."; exit 0; fi
-            if [ "$pending" -eq 0 ]; then echo "All checks green."; green=1; break; fi
-            echo "attempt $attempt: $pending check(s) still running"
+            # Fail closed. An empty check-run list used to count as "all green",
+            # so a PR whose CI had not started yet was merged unverified.
+            if [ -z "$ci_ok" ]; then
+              echo "attempt $attempt: no \"CI OK\" check run on $sha yet"
+            elif [ "$ci_ok" != "success" ]; then
+              echo "\"CI OK\" concluded \"$ci_ok\"; not merging."
+              exit 0
+            elif [ "$pending" -eq 0 ]; then
+              echo "All checks green and \"CI OK\" passed."
+              green=1
+              break
+            else
+              echo "attempt $attempt: $pending check(s) still running"
+            fi
             sleep 20
           done
           if [ "$green" -ne 1 ]; then
