@@ -150,7 +150,7 @@ class MarketOverviewOut(BaseModel):
     status: FeedStatusOut
     fx: dict[str, Any]
     server_time: datetime
-    simulated: bool = True
+    trading_mode: str = "paper"
 
 
 class QualityOut(BaseModel):
@@ -201,7 +201,7 @@ class PortfolioOut(BaseModel):
     fx_is_live: bool
     positions: list[PositionOut]
     as_of: datetime
-    simulated: bool = True
+    trading_mode: str = "paper"
 
 
 class OrderCreate(BaseModel):
@@ -235,7 +235,7 @@ class OrderOut(ORMModel):
     reject_reason: str | None
     source: str
     created_at: datetime
-    simulated: bool
+    trading_mode: str = "paper"
 
 
 class FillOut(ORMModel):
@@ -248,7 +248,7 @@ class FillOut(ORMModel):
     fee: str
     slippage: str
     filled_at: datetime
-    simulated: bool
+    trading_mode: str = "paper"
 
 
 class LedgerEntryOut(ORMModel):
@@ -278,7 +278,7 @@ class CostPreviewOut(BaseModel):
     fee: str
     notional: str
     total_cost: str
-    simulated: bool = True
+    trading_mode: str = "paper"
 
 
 # -- strategies & backtests -------------------------------------------------
@@ -329,7 +329,6 @@ class BacktestOut(ORMModel):
     data_quality: dict[str, Any]
     error: str | None
     created_at: datetime
-    simulated: bool
 
 
 # -- agent ------------------------------------------------------------------
@@ -371,7 +370,7 @@ class AgentRunOut(ORMModel):
     started_at: datetime | None
     finished_at: datetime | None
     created_at: datetime
-    simulated: bool
+    trading_mode: str = "paper"
 
 
 class AgentEventOut(ORMModel):
@@ -406,7 +405,6 @@ class RiskSummaryOut(BaseModel):
     critical_events: int
     limits: dict[str, str]
     as_of: datetime
-    simulated: bool = True
 
 
 # -- journal / analytics ----------------------------------------------------
@@ -426,7 +424,7 @@ class TradeOut(ORMModel):
     closed_at: datetime
     notes: str
     tags: list[str]
-    simulated: bool
+    trading_mode: str = "paper"
 
 
 class TradeNoteUpdate(BaseModel):
@@ -448,7 +446,7 @@ class AnalyticsOut(BaseModel):
     allocation: list[dict[str, Any]]
     period_start: datetime | None
     period_end: datetime | None
-    simulated: bool = True
+    trading_mode: str = "paper"
 
 
 # -- notifications / settings / integrations --------------------------------
@@ -507,7 +505,7 @@ class HealthOut(BaseModel):
     scheduler: dict[str, Any]
     agent_queue: dict[str, Any]
     uptime_seconds: float
-    simulated: bool = True
+    trading_mode: str = "paper"
 
 
 class AuditOut(ORMModel):
