@@ -93,7 +93,7 @@ export default function BotHistoryPage() {
             />
             <Stat
               label="Data origin"
-              value={<Badge tone="warn">{data.data_origin}</Badge>}
+              value={<Badge tone="info">{data.data_origin}</Badge>}
               hint={data.label}
             />
             <Stat
