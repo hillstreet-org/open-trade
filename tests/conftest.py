@@ -246,8 +246,17 @@ def auth_headers(token: str) -> dict[str, str]:
 
 @pytest.fixture()
 def trader(client, state_dir):
-    data = register(client)
-    return {"token": data["access_token"], "user": data["user"], "headers": auth_headers(data["access_token"])}
+    # The credentials are returned alongside the token so a test can log in as
+    # this same account instead of guessing what register() used.
+    email, password = "qa@example.com", "correct-horse-9"
+    data = register(client, email, password)
+    return {
+        "token": data["access_token"],
+        "user": data["user"],
+        "headers": auth_headers(data["access_token"]),
+        "email": email,
+        "password": password,
+    }
 
 
 @pytest.fixture()

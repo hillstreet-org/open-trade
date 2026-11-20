@@ -145,7 +145,7 @@ class SimulationEngine:
             "fills": [f.to_dict() for f in self.fills],
             "trades": [t.to_dict() for t in self.trades],
             "open_lots": self._open_lots,
-            "simulated": True,
+            "trading_mode": "paper",
         }
 
     def persist(self) -> None:

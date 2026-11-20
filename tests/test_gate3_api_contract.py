@@ -208,8 +208,9 @@ def test_market_overview_shape(client, trader, state_dir):
     r = client.get("/api/v1/market/overview", headers=trader["headers"])
     assert r.status_code == 200
     body = r.json()
-    assert "symbols" in body
-    assert isinstance(body["symbols"], list)
+    # The overview payload names the list ``tickers`` (MarketOverviewOut).
+    assert "tickers" in body
+    assert isinstance(body["tickers"], list)
 
 
 def test_candles_are_ordered_and_bounded(client, trader, state_dir):
@@ -229,7 +230,9 @@ def test_unknown_interval_is_rejected(client, trader, state_dir):
         "/api/v1/market/candles?symbol=BTCUSDT&interval=7q&limit=10",
         headers=trader["headers"],
     )
-    assert r.status_code == 422
+    # An unsupported interval is a bad request, not a schema violation: the
+    # route validates it against SUPPORTED_INTERVALS and answers 400.
+    assert r.status_code == 400
 
 
 # ---------------------------------------------------------------------------

@@ -195,12 +195,16 @@ def test_oauth_routes_are_registered():
     assert "/api/v1/integrations/{integration_id}/probe" in paths
 
 
-def test_connect_returns_an_authorize_url_when_configured(monkeypatch):
+def test_composio_does_not_use_the_retired_generic_oauth_flow(monkeypatch):
     """The defect: pending_oauth with no way forward.
 
-    With a provider key present, ``connect`` must hand back a URL the user can
-    actually visit, instead of leaving the connector stranded.
+    Composio's v1 ``/auth/authorize`` is retired (it answers 410), so Composio
+    must not be routed through the generic OAuth branch at all. A caller that
+    still asks for it gets a clear 409 pointing at the v3 connect endpoint,
+    rather than a URL that cannot work or a KeyError traceback.
     """
+    from fastapi import HTTPException
+
     from app.config import settings
     from app.routers import integrations as integ
 
@@ -210,12 +214,27 @@ def test_connect_returns_an_authorize_url_when_configured(monkeypatch):
     class _Req:
         base_url = "https://api.example.com/"
 
-    url = integ._authorize_url(_Req(), "composio", "state-123")
-    assert url.startswith("https://backend.composio.dev/api/v1/auth/authorize?")
+    with pytest.raises(HTTPException) as exc:
+        integ._authorize_url(_Req(), "composio", "state-123")
+    assert exc.value.status_code == 409
+    assert "/integrations/composio/connect" in exc.value.detail
+
+
+def test_generic_oauth_provider_still_returns_a_usable_authorize_url(monkeypatch):
+    """A provider that *does* use the generic flow must still get a real URL."""
+    from app.config import settings
+    from app.routers import integrations as integ
+
+    monkeypatch.setattr(settings, "open_connect_client_id", "client-abc")
+
+    class _Req:
+        base_url = "https://api.example.com/"
+
+    url = integ._authorize_url(_Req(), "open_connect", "state-123")
+    assert url.startswith("https://connect.open-trade.dev/oauth/authorize?")
     assert "state=state-123" in url
     assert "redirect_uri=" in url
-    # The key is a client id here, never a bearer credential in a body.
-    assert "client_id=test-key" in url
+    assert "client_id=client-abc" in url
 
 
 def test_unconfigured_provider_is_reported_not_faked(monkeypatch):
