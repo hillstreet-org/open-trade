@@ -175,7 +175,11 @@ jobs:
             let last = 'no "CI OK" check run seen yet';
 
             while (Date.now() < deadline) {
-              const { data } = await github.rest.checks.listCheckRunsForRef({
+              // Octokit exposes this endpoint as checks.listForRef
+              // (GET /repos/{owner}/{repo}/commits/{ref}/check-runs).
+              // `listCheckRunsForRef` does not exist and threw a TypeError,
+              // which failed this gate on every run instead of waiting.
+              const { data } = await github.rest.checks.listForRef({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 ref: sha,
@@ -248,7 +252,7 @@ jobs:
             }
 
             // 2. Fallback: re-read the check run immediately before merging.
-            const { data: checks } = await github.rest.checks.listCheckRunsForRef({
+            const { data: checks } = await github.rest.checks.listForRef({
               owner, repo, ref: sha, per_page: 100,
             });
             const ok = (checks.check_runs || []).filter((r) => r.name === 'CI OK');

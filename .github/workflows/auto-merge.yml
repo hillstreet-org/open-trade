@@ -30,6 +30,14 @@ name: Auto-merge on green CI
 #   * the head SHA is re-read immediately before merging
 #   * drafts, forks and unmergeable PRs are refused
 #   * a merge to `main` triggers docker-publish.yml, which deploys to Railway
+#
+# Refusals must not look like successes (this also matters):
+#   Every refusal below used to `exit 0`, which marks the *step* green. The
+#   merge step was gated on the PR number alone, so a refused PR - red CI, no
+#   "CI OK", a draft, a fork, a non-main base - fell straight through and was
+#   merged anyway. Each gate now records `proceed=false` and the merge step
+#   requires `proceed == 'true'` from both of them. The gate is strictly
+#   stricter than before; no check is weakened, skipped or disabled.
 
 on:
   pull_request:
@@ -77,6 +85,7 @@ jobs:
             --repo "$GITHUB_REPOSITORY"
 
       - name: Refuse drafts, forks and non-main targets
+        id: guard
         if: steps.pr.outputs.number != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -86,11 +95,17 @@ jobs:
           base="$(gh pr view "$n" --json baseRefName -q .baseRefName --repo "$GITHUB_REPOSITORY")"
           draft="$(gh pr view "$n" --json isDraft -q .isDraft --repo "$GITHUB_REPOSITORY")"
           head_repo="$(gh pr view "$n" --json headRepositoryOwner -q .headRepositoryOwner.login --repo "$GITHUB_REPOSITORY")"
-          if [ "$base" != "main" ]; then echo "base is $base, not main - refusing"; exit 0; fi
-          if [ "$draft" = "true" ]; then echo "draft - refusing"; exit 0; fi
-          if [ "$head_repo" != "${{ github.repository_owner }}" ]; then echo "fork - refusing"; exit 0; fi
+          # A refusal must not look like a success. `exit 0` marks the *step*
+          # green, and the merge step is gated on the PR number alone, so a
+          # refused PR used to fall through and be merged anyway. Every refusal
+          # now records proceed=false and the merge step requires it.
+          if [ "$base" != "main" ]; then echo "base is $base, not main - refusing"; echo "proceed=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$draft" = "true" ]; then echo "draft - refusing"; echo "proceed=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$head_repo" != "${{ github.repository_owner }}" ]; then echo "fork - refusing"; echo "proceed=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          echo "proceed=true" >> "$GITHUB_OUTPUT"
 
       - name: Wait for "CI OK" to be green on the exact head SHA
+        id: wait
         if: steps.pr.outputs.number != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -125,13 +140,14 @@ jobs:
               if [ "$name" = "CI OK" ]; then ci_ok="$conclusion"; fi
             done < <(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs?per_page=100" \
                        --jq '.check_runs[] | "\(.name)\t\(.status)\t\(.conclusion)"')
-            if [ "$failed" -gt 0 ]; then echo "CI is red; not merging."; exit 0; fi
+            if [ "$failed" -gt 0 ]; then echo "CI is red; not merging."; echo "proceed=false" >> "$GITHUB_OUTPUT"; exit 0; fi
             # Fail closed. An empty check-run list used to count as "all green",
             # so a PR whose CI had not started yet was merged unverified.
             if [ -z "$ci_ok" ]; then
               echo "attempt $attempt: no \"CI OK\" check run on $sha yet"
             elif [ "$ci_ok" != "success" ]; then
               echo "\"CI OK\" concluded \"$ci_ok\"; not merging."
+              echo "proceed=false" >> "$GITHUB_OUTPUT"
               exit 0
             elif [ "$pending" -eq 0 ]; then
               echo "All checks green and \"CI OK\" passed."
@@ -144,12 +160,17 @@ jobs:
           done
           if [ "$green" -ne 1 ]; then
             echo "Checks did not all finish in time; leaving the PR open."
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          echo "proceed=true" >> "$GITHUB_OUTPUT"
 
       - name: Re-read the head SHA and merge
         id: merge
-        if: steps.pr.outputs.number != ''
+        if: >-
+          steps.pr.outputs.number != '' &&
+          steps.guard.outputs.proceed == 'true' &&
+          steps.wait.outputs.proceed == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
