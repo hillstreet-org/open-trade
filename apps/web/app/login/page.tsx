@@ -4,7 +4,7 @@ import { AlertTriangle, Mail } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { api, setTokens } from "@/lib/api";
-import type { MFAChallenge, OAuthProvider, TokenResponse } from "@/lib/types";
+import type { MFAChallenge, MFAEnrollment, OAuthProvider, TokenResponse } from "@/lib/types";
 
 const OAUTH_STATE_KEY = "open_trade_oauth_state";
 const OAUTH_PROVIDER_KEY = "open_trade_oauth_provider";
@@ -45,6 +45,68 @@ function LoginInner() {
 
   const [oauth, setOauth] = useState<OAuthProvider[]>([]);
 
+  // -- two-factor sign-in --------------------------------------------------
+  // A login that needs a second factor answers with a challenge, not a session.
+  // The page used to dead-end there ("this page no longer asks for a code"),
+  // which locked out every MFA account. It now asks for the code and finishes
+  // the sign-in, and walks a not-yet-enrolled account through enrollment.
+  const [challenge, setChallenge] = useState<MFAChallenge | null>(null);
+  const [code, setCode] = useState("");
+  const [enrollment, setEnrollment] = useState<MFAEnrollment | null>(null);
+  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
+
+  function resetChallenge() {
+    setChallenge(null);
+    setCode("");
+    setEnrollment(null);
+    setRecoveryCodes(null);
+  }
+
+  /** Take a challenge from login/OAuth and decide what to ask the user for. */
+  const beginChallenge = useCallback(async (res: MFAChallenge) => {
+    setChallenge(res);
+    setCode("");
+    setRecoveryCodes(null);
+    if (!res.enrollment_required) {
+      setEnrollment(null);
+      return;
+    }
+    // MFA is mandatory for this account and no authenticator is enrolled yet.
+    // The challenge token is the only credential available, so enrollment has
+    // to happen here — there is no session to reach the settings page with.
+    try {
+      setEnrollment(await api.mfaEnrollWithChallenge(res.mfa_token));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not start two-factor enrollment");
+    }
+  }, []);
+
+  async function submitCode(e: React.FormEvent) {
+    e.preventDefault();
+    if (!challenge) return;
+    setBusy(true);
+    setError(null);
+    try {
+      if (challenge.enrollment_required) {
+        const done = await api.mfaEnrollConfirmWithChallenge(challenge.mfa_token, code.trim());
+        setRecoveryCodes(done.recovery_codes);
+        setEnrollment(null);
+        setCode("");
+        setInfo(
+          "Two-factor authentication is on. Save the recovery codes below, then enter a fresh code to finish signing in.",
+        );
+        return;
+      }
+      const res = await api.mfaVerify(challenge.mfa_token, code.trim());
+      setTokens(res.access_token, res.refresh_token);
+      router.replace("/market");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "That code was not accepted");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   // -- OAuth providers -----------------------------------------------------
   useEffect(() => {
     api
@@ -61,9 +123,7 @@ function LoginInner() {
       try {
         const res = await api.oauthCallback({ provider, code, state });
         if (isChallenge(res)) {
-          setError(
-            "This deployment still requires a two-factor code, which this page no longer asks for. Contact the administrator.",
-          );
+          await beginChallenge(res);
           return;
         }
         setTokens(res.access_token, res.refresh_token);
@@ -76,10 +136,24 @@ function LoginInner() {
         window.sessionStorage.removeItem(OAUTH_PROVIDER_KEY);
       }
     },
-    [router],
+    [router, beginChallenge],
   );
 
   useEffect(() => {
+    // A provider that refuses the request sends the user back with ?error=...
+    // (or ?error_description=...). Without this the page sat silent and the
+    // sign-in looked broken with no reason given.
+    const providerError = params.get("error");
+    if (providerError) {
+      const detail = params.get("error_description");
+      setError(
+        detail
+          ? `Sign-in was refused by the provider: ${detail}`
+          : `Sign-in was refused by the provider (${providerError}).`,
+      );
+      return;
+    }
+
     const code = params.get("code");
     const state = params.get("state");
     if (!code || !state) return;
@@ -144,9 +218,7 @@ function LoginInner() {
       }
       const res = await api.login({ email, password });
       if (isChallenge(res)) {
-        setError(
-          "This deployment still requires a two-factor code, which this page no longer asks for. Contact the administrator.",
-        );
+        await beginChallenge(res);
         return;
       }
       setTokens(res.access_token, res.refresh_token);
@@ -166,11 +238,104 @@ function LoginInner() {
         <div className="mb-6 text-center">
           <h1 className="text-xl font-semibold tracking-tight text-slate-100">Open Trade</h1>
           <p className="mt-1 text-xs text-slate-500">
-            A simulated trading workspace. No real funds are ever involved.
+            A paper-trading workspace. No real funds are ever involved.
           </p>
         </div>
 
         <div className="panel p-5">
+          {challenge ? (
+            /* -- second factor -------------------------------------------- */
+            <form onSubmit={submitCode} className="space-y-3">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-100">
+                  {challenge.enrollment_required
+                    ? "Set up two-factor authentication"
+                    : "Two-factor code"}
+                </h2>
+                <p className="mt-1 text-2xs leading-relaxed text-slate-500">
+                  {challenge.detail}
+                </p>
+              </div>
+
+              {enrollment && (
+                <div className="space-y-2 rounded-lg border border-ink-700 bg-ink-900/40 p-3">
+                  <p className="text-2xs text-slate-400">
+                    Add this secret to your authenticator app, then enter the 6-digit code it
+                    shows.
+                  </p>
+                  <code className="block break-all rounded bg-ink-950 px-2 py-1.5 font-mono text-2xs text-accent">
+                    {enrollment.secret}
+                  </code>
+                  <p className="break-all text-2xs text-slate-600">
+                    {enrollment.provisioning_uri}
+                  </p>
+                </div>
+              )}
+
+              {recoveryCodes && (
+                <div className="space-y-2 rounded-lg border border-accent/30 bg-accent/10 p-3">
+                  <p className="text-2xs text-accent">
+                    Recovery codes — each works once. Store them somewhere safe; they will not be
+                    shown again.
+                  </p>
+                  <div className="grid grid-cols-2 gap-1">
+                    {recoveryCodes.map((c) => (
+                      <code key={c} className="font-mono text-2xs text-slate-200">
+                        {c}
+                      </code>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="label mb-1 block">
+                  {challenge.enrollment_required ? "Code from your authenticator" : "Code"}
+                </label>
+                <input
+                  className="input num"
+                  required
+                  autoFocus
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  placeholder="123456"
+                />
+              </div>
+
+              {error && (
+                <p className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+                  {error}
+                </p>
+              )}
+              {info && (
+                <p className="rounded-lg border border-accent/30 bg-accent/10 px-3 py-2 text-xs text-accent">
+                  {info}
+                </p>
+              )}
+
+              <button className="btn btn-primary w-full" disabled={busy} type="submit">
+                {busy
+                  ? "Working…"
+                  : challenge.enrollment_required && enrollment
+                    ? "Turn on two-factor"
+                    : "Verify and sign in"}
+              </button>
+              <button
+                type="button"
+                className="btn w-full"
+                disabled={busy}
+                onClick={() => {
+                  resetChallenge();
+                  setError(null);
+                  setInfo(null);
+                }}
+              >
+                Back to sign in
+              </button>
+            </form>
+          ) : (
             <>
               <div className="mb-4 flex rounded-lg border border-ink-700 p-0.5">
                 {(["login", "register", "redeem"] as const).map((m) => (
@@ -293,7 +458,7 @@ function LoginInner() {
                     : mode === "login"
                       ? "Sign in"
                       : mode === "register"
-                        ? "Create simulated account"
+                        ? "Create paper account"
                         : "Set password"}
                 </button>
               </form>
@@ -333,10 +498,11 @@ function LoginInner() {
                 </p>
               )}
             </>
+          )}
         </div>
 
         <p className="mt-4 text-center text-2xs leading-relaxed text-slate-600">
-          Every balance, order and fill in Open Trade is simulated. This is not a broker and
+          Every balance, order and fill in Open Trade is virtual. This is not a broker and
           cannot place real trades.
         </p>
       </div>

@@ -98,7 +98,7 @@ app = FastAPI(
     title="Open Trade API",
     version=__version__,
     description=(
-        "Paper-trading backend. Every balance, order and fill is SIMULATED. "
+        "Paper-trading backend. Every balance, order and fill is virtual. "
         "No order reaches a real venue."
     ),
     lifespan=lifespan,
@@ -117,8 +117,8 @@ app.add_middleware(
     allow_origins=settings.cors_origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
-    expose_headers=["X-Request-ID", "X-RateLimit-Limit", "X-Open-Trade-Simulated"],
+    allow_headers=["Authorization", "Content-Type", "X-Request-ID", "X-MFA-Challenge"],
+    expose_headers=["X-Request-ID", "X-RateLimit-Limit", "X-Open-Trade-Trading-Mode"],
     max_age=600,
 )
 app.add_middleware(RateLimitMiddleware)
@@ -126,9 +126,16 @@ app.add_middleware(RequestContextMiddleware)
 
 
 @app.middleware("http")
-async def add_simulation_header(request: Request, call_next):
+async def add_trading_mode_header(request: Request, call_next):
+    """State the trading mode on every response.
+
+    This replaced ``X-Open-Trade-Simulated: true``. The mode is still declared
+    on the wire — a client must never have to guess whether it is looking at
+    paper or live data — but it is now a mode, not a "simulated" flag, and the
+    only value this build can produce is ``paper``.
+    """
     response = await call_next(request)
-    response.headers["X-Open-Trade-Simulated"] = "true"
+    response.headers["X-Open-Trade-Trading-Mode"] = "paper"
     return response
 
 
@@ -155,7 +162,6 @@ async def unhandled_exception(request: Request, exc: Exception) -> JSONResponse:
         content={
             "detail": "internal server error",
             "request_id": request_id,
-            "simulated": True,
         },
     )
 
@@ -195,6 +201,7 @@ def root() -> dict:
         "version": __version__,
         "docs": "/docs",
         "api": settings.api_prefix,
-        "simulated": True,
-        "notice": "All trading activity in this application is simulated. No real funds are involved.",
+        "trading_mode": "paper",
+        "live_trading": False,
+        "notice": "Paper trading only. No real funds are involved.",
     }

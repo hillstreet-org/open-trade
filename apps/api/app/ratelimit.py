@@ -159,6 +159,6 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 def _too_many(retry_after: float, detail: str) -> JSONResponse:
     return JSONResponse(
         status_code=429,
-        content={"detail": detail, "retry_after_seconds": int(retry_after), "simulated": True},
+        content={"detail": detail, "retry_after_seconds": int(retry_after)},
         headers={"Retry-After": str(int(retry_after))},
     )

@@ -166,6 +166,20 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 const get = <T,>(p: string) => request<T>(p);
 const post = <T,>(p: string, body?: unknown) =>
   request<T>(p, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
+/**
+ * POST with extra headers.
+ *
+ * Needed for the MFA sign-in flow: the challenge token is deliberately *not* a
+ * session, so it cannot travel as a bearer token. It goes in the
+ * ``X-MFA-Challenge`` header, which the API honours on the two enrollment
+ * routes only.
+ */
+const postWithHeaders = <T,>(p: string, body: unknown, headers: Record<string, string>) =>
+  request<T>(p, {
+    method: "POST",
+    body: body === undefined ? undefined : JSON.stringify(body),
+    headers,
+  });
 const patch = <T,>(p: string, body: unknown) =>
   request<T>(p, { method: "PATCH", body: JSON.stringify(body) });
 const put = <T,>(p: string, body: unknown) =>
@@ -301,6 +315,21 @@ export const api = {
     }>("/integrations/composio/connected"),
   composioSync: () =>
     post<{ created: number; updated: number; total: number }>("/integrations/composio/sync"),
+  /**
+   * Is the Composio credential actually usable? Answers the question the
+   * Integrations page could not answer before: a key that is present but
+   * rejected by Composio looked identical to a working one.
+   */
+  composioHealth: () =>
+    get<{
+      configured: boolean;
+      ok: boolean;
+      api_version: string;
+      auth_mode: string | null;
+      toolkits_visible: number | null;
+      connected_accounts: number | null;
+      error: string | null;
+    }>("/integrations/composio/health"),
   probeIntegration: (id: string) =>
     post<{ provider: string; status: string; ok: boolean; tools?: string[]; error?: string }>(
       `/integrations/${id}/probe`,
@@ -394,7 +423,7 @@ export const api = {
   settingFields: () => get<SettingField[]>("/settings/fields"),
   saveSetting: (key: string, value: unknown) => put<Setting>("/settings", { key, value }),
 
-  // automated paper trading (simulated orders only)
+  // automated paper trading (paper orders only)
   autoTradeStatus: () => get<AutoTradeStatus>("/agent/auto-trade"),
   autoTradeRun: () => post<AutoTradeResult>("/agent/auto-trade/run"),
 
@@ -438,6 +467,23 @@ export const api = {
   mfaEnroll: () => post<MFAEnrollment>("/mfa/enroll"),
   mfaEnrollConfirm: (code: string) =>
     post<MFARecoveryCodes>("/mfa/enroll/confirm", { code }),
+  /**
+   * Enrollment during a login challenge.
+   *
+   * The user has no session yet — only the short-lived challenge token — so the
+   * token rides in ``X-MFA-Challenge``. Without this the MFA-mandatory account
+   * that has not enrolled could never get past the login page.
+   */
+  mfaEnrollWithChallenge: (mfaToken: string) =>
+    postWithHeaders<MFAEnrollment>("/mfa/enroll", undefined, {
+      "X-MFA-Challenge": mfaToken,
+    }),
+  mfaEnrollConfirmWithChallenge: (mfaToken: string, code: string) =>
+    postWithHeaders<MFARecoveryCodes>(
+      "/mfa/enroll/confirm",
+      { code },
+      { "X-MFA-Challenge": mfaToken },
+    ),
   mfaVerify: (mfa_token: string, code: string) =>
     post<TokenResponse>(`/mfa/verify?mfa_token=${encodeURIComponent(mfa_token)}`, { code }),
   mfaRegenerateRecoveryCodes: (code: string) =>

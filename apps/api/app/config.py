@@ -44,7 +44,7 @@ class Settings(BaseSettings):
     refresh_token_ttl_days: int = 14
     allow_registration: bool = True
 
-    # -- simulation --------------------------------------------------------
+    # -- paper trading -----------------------------------------------------
     initial_capital_php: float = 500.0
     base_currency: str = "USDT"
     display_currency: str = "PHP"
@@ -77,7 +77,7 @@ class Settings(BaseSettings):
     scheduler_tick_seconds: int = 30
     scheduler_snapshot_interval_seconds: int = 300
     scheduler_risk_interval_seconds: int = 60
-    # Automated paper trading. This is a *simulation* loop: it places orders on
+    # Automated paper trading. This is a paper-trading loop: it places orders on
     # the in-memory paper book only. There is no live-trading switch anywhere in
     # this codebase, and no setting can create one.
     auto_trade_enabled: bool = True
@@ -159,9 +159,21 @@ class Settings(BaseSettings):
     sentry_release: str | None = None
 
     # -- integrations ------------------------------------------------------
+    # Composio project key (``ak_...`` / ``ck_...``). This is the credential the
+    # v3 API authenticates with.
     composio_api_key: str | None = None
+    # Composio organisation key (``oak_...``). Only used when no project key is
+    # set: Composio rejects a request that carries both auth modes at once.
+    composio_org_api_key: str | None = None
     open_connect_client_id: str | None = None
     open_connect_client_secret: str | None = None
+
+    # -- external market-data providers ------------------------------------
+    # Read-only price sources used as an independent cross-check and fallback
+    # for the Binance public feed. Neither can place an order or move funds.
+    # Unset means the provider is simply disabled; it is never faked.
+    coinmarketcap_api_key: str | None = None
+    coingecko_api_key: str | None = None
 
     # -- agent layer (providers / knowledge / memory / skills / tools) ------
     # Sampling temperature for the narrator. Zero by default: a trading
@@ -273,6 +285,16 @@ class Settings(BaseSettings):
                     "OPEN_TRADE_SECRETS_KEY must be set in production so provider keys "
                     "and TOTP secrets are encrypted with a key that is not derived from "
                     "the JWT secret"
+                )
+            # OAuth sign-in is only usable if the redirect URI is a real public
+            # URL. Left at the localhost default in production, every provider
+            # answers "redirect_uri_mismatch" and the login page looks broken
+            # with no explanation. Fail the boot instead.
+            if self.oauth_google_client_id and "localhost" in self.oauth_redirect_uri:
+                problems.append(
+                    "OPEN_TRADE_OAUTH_REDIRECT_URI still points at localhost while a "
+                    "Google client id is configured; set it to the public dashboard "
+                    "URL and register that exact URI in the Google console"
                 )
         return problems
 

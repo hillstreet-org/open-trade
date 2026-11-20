@@ -318,7 +318,7 @@ def test_auto_trade_is_off_by_default(client, trader):
     assert r.status_code == 200
     body = r.json()
     assert body["enabled"] is False
-    assert body["simulated"] is True
+    assert body["trading_mode"] == "paper"
     assert body["live_trading"] is False
 
 

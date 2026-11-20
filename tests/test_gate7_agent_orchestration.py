@@ -532,7 +532,7 @@ def test_agent_run_creates_audited_run(client, trader, state_dir):
     run = r.json()
     assert run["status"] in ("completed", "blocked")
     assert run["model"] == "deterministic-v1"
-    assert run["simulated"] is True
+    assert run["trading_mode"] == "paper"
 
     runs = client.get("/api/v1/agent/runs", headers=h).json()
     assert any(x["id"] == run["id"] for x in runs)

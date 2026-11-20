@@ -1,11 +1,11 @@
-"""User settings: simulation parameters and risk limits.
+"""User settings: paper-trading parameters and risk limits.
 
 Every value here is consumed by the paper-trading engine (fees, slippage) or by
 the risk gate (position, daily-loss, drawdown and open-position limits). The
 defaults are seeded on first read so the Settings page is populated on first
 load rather than showing empty inputs.
 
-Nothing in this router can enable live trading. These are simulation knobs.
+Nothing in this router can enable live trading. These are paper-trading knobs.
 """
 
 from __future__ import annotations
@@ -76,7 +76,7 @@ def upsert_setting(
         resource_type="setting",
         resource_id=payload.key,
         ip_address=client_ip(request),
-        detail={"key": payload.key, "value": value, "simulated": True},
+        detail={"key": payload.key, "value": value},
     )
     db.flush()
     return SettingOut(key=payload.key, value=value)

@@ -10,7 +10,7 @@ from open_trade_market_data import MarketDataUnavailable, SUPPORTED_INTERVALS
 from ..config import settings
 from ..schemas import CandleOut, FeedStatusOut, MarketOverviewOut, QualityOut, TickerOut
 from ..security import require_permission
-from ..services import fx_converter, market_service
+from ..services import fx_converter, market_providers, market_service
 
 router = APIRouter(prefix="/market", tags=["market"])
 
@@ -50,6 +50,54 @@ async def overview(user=Depends(require_permission("market:read"))) -> MarketOve
         fx=fx.to_dict(),
         server_time=datetime.now(timezone.utc),
     )
+
+
+@router.get("/providers")
+async def providers(user=Depends(require_permission("market:read"))) -> dict:
+    """External price providers: configured, and actually reachable.
+
+    A configured provider is called for real, so ``ok: true`` means a price came
+    back. An unconfigured one reports ``configured: false`` rather than a
+    fabricated quote.
+    """
+    return await market_providers.provider_status()
+
+
+@router.get("/providers/quotes")
+async def provider_quotes(
+    provider: str = Query(default="coinmarketcap", pattern="^(coinmarketcap|coingecko)$"),
+    user=Depends(require_permission("market:read")),
+) -> dict:
+    """Latest USD quotes from one external provider.
+
+    Read-only. These are public price endpoints; no order, transfer or
+    withdrawal request is possible from here.
+    """
+    fetch = (
+        market_providers.fetch_coinmarketcap
+        if provider == "coinmarketcap"
+        else market_providers.fetch_coingecko
+    )
+    try:
+        quotes = await fetch()
+    except market_providers.ProviderError as exc:
+        # 409 when the provider is simply not configured, 502 when it is
+        # configured but the call failed. The two need different fixes.
+        status = 409 if "not configured" in str(exc) else 502
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+    return {
+        "provider": provider,
+        "quotes": [
+            {
+                "symbol": q.symbol,
+                "price_usd": str(q.price_usd),
+                "change_24h_pct": str(q.change_24h_pct) if q.change_24h_pct is not None else None,
+                "source": q.source,
+                "observed_at": q.observed_at.isoformat(),
+            }
+            for q in quotes
+        ],
+    }
 
 
 @router.get("/status", response_model=FeedStatusOut)

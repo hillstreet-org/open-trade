@@ -97,7 +97,7 @@ async def _tool_get_price(db, user, args: Mapping[str, Any]) -> Any:
 
     symbol = str(args.get("symbol") or "BTCUSDT").upper()
     price = await market_service().get_price(symbol)
-    return {"symbol": symbol, "price": str(price), "quote": "USDT", "simulated": True}
+    return {"symbol": symbol, "price": str(price), "quote": "USDT", "trading_mode": "paper"}
 
 
 async def _tool_get_candles(db, user, args: Mapping[str, Any]) -> Any:
@@ -163,7 +163,7 @@ async def _tool_get_portfolio(db, user, args: Mapping[str, Any]) -> Any:
             for p in positions
             if p.quantity > 0
         ],
-        "simulated": True,
+        "trading_mode": "paper",
     }
 
 
@@ -201,7 +201,7 @@ async def _tool_list_notifications(db, user, args: Mapping[str, Any]) -> Any:
 
 
 async def _tool_run_paper_cycle(db, user, args: Mapping[str, Any]) -> Any:
-    """Trigger one simulated decision cycle. Never contacts an exchange."""
+    """Trigger one paper decision cycle. Never contacts an exchange."""
     from . import auto_trade
     from . import market_service
 
@@ -212,7 +212,7 @@ async def _tool_run_paper_cycle(db, user, args: Mapping[str, Any]) -> Any:
         "user_id": result.user_id,
         "account_id": result.account_id,
         "reason": result.reason,
-        "simulated": True,
+        "trading_mode": "paper",
     }
 
 
@@ -267,7 +267,7 @@ async def _tool_get_risk(db, user, args: Mapping[str, Any]) -> Any:
         "account_id": account.id,
         "equity": str(snap.equity),
         "checks": _risk_checks_payload(checks),
-        "simulated": True,
+        "trading_mode": "paper",
     }
 
 
@@ -282,7 +282,7 @@ def _register(tool: InboundTool) -> None:
 _register(
     InboundTool(
         name="get_price",
-        description="Current simulated mark price for a symbol (public Binance spot data).",
+        description="Current paper mark price for a symbol (public Binance spot data).",
         input_schema={
             "type": "object",
             "properties": {"symbol": {"type": "string", "description": "e.g. BTCUSDT"}},
@@ -312,7 +312,7 @@ _register(
 _register(
     InboundTool(
         name="get_portfolio",
-        description="The caller's simulated portfolio: cash, equity, P&L and open positions.",
+        description="The caller's paper portfolio: cash, equity, P&L and open positions.",
         input_schema={"type": "object", "properties": {}},
         effect="read",
         permission="portfolio:read",
@@ -356,7 +356,7 @@ _register(
     InboundTool(
         name="run_paper_cycle",
         description=(
-            "Run one simulated decision cycle. Produces a paper proposal only; "
+            "Run one paper decision cycle. Produces a paper proposal only; "
             "no order reaches any exchange."
         ),
         input_schema={"type": "object", "properties": {}},
@@ -422,7 +422,7 @@ async def handle_jsonrpc(
                 "serverInfo": {"name": server_name, "version": "1.0.0"},
                 "instructions": (
                     "Open Trade MCP server. Paper trading only: every balance, order "
-                    "and fill is simulated. No tool can place a live order, move funds "
+                    "and fill is virtual. No tool can place a live order, move funds "
                     "or reach an exchange private key."
                 ),
             }

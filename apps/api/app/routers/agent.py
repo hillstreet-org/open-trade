@@ -198,9 +198,9 @@ def auto_trade_status(
 ) -> dict:
     """Whether automated paper trading is on, and when it last ran.
 
-    The `live_trading: false` field is not decoration — it is the API telling
-    the client, in the payload itself, that this feature places simulated
-    orders only.
+    The `live_trading: false` field is not decoration - it is the API telling
+    the client, in the payload itself, that this feature places paper orders
+    only.
     """
     values = settings_service.all_for(db, user.id)
     last = db.scalar(
@@ -231,7 +231,7 @@ def auto_trade_status(
         "lookback": int(values.get("auto_trade_lookback", 48) or 48),
         "last_event_status": last.status if last else None,
         "last_event_at": last.created_at.isoformat() if last else None,
-        "simulated": True,
+        "trading_mode": "paper",
         "live_trading": False,
     }
 

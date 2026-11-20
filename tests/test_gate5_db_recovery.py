@@ -237,7 +237,7 @@ def test_snapshot_write_is_atomic(tmp_path):
     files = list((tmp_path / "acct").glob(".snapshot-*"))
     assert files == [], f"temp snapshot files left behind: {files}"
     payload = json.loads((tmp_path / "acct" / "acct.snapshot.json").read_text())
-    assert payload["simulated"] is True
+    assert payload["trading_mode"] == "paper"
 
 
 def test_journal_records_genesis_so_replay_can_rebuild(tmp_path):

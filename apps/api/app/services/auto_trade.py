@@ -14,7 +14,7 @@ flag:
   the engine's ``client_order_id``.
 
 Real-money trading is **not** enabled by this module and cannot be enabled by
-changing a setting. Turning ``auto_trade_enabled`` on starts simulated orders.
+changing a setting. Turning ``auto_trade_enabled`` on starts paper orders.
 """
 
 from __future__ import annotations
@@ -68,7 +68,7 @@ class AutoTradeResult:
             "errors": self.errors,
             "order_ids": self.order_ids,
             "decisions": self.decisions,
-            "simulated": True,
+            "trading_mode": "paper",
             "live_trading": False,
         }
 
@@ -132,7 +132,7 @@ def buy_low_sell_high_signal(
     more than ``band_pct`` below it is "low", more than ``band_pct`` above it is
     "high".
 
-    This is a *signal generator only*. It never places an order — the caller
+    This is a *signal generator only*. It never places an order - the caller
     passes the result through the risk gate and the simulation engine.
     """
     if len(closes) < 5:
@@ -249,7 +249,7 @@ async def run_cycle_for_user(
             db,
             user_id,
             "Automated trading paused by a risk limit",
-            f"{blocking[0].message}. No new simulated orders were placed.",
+            f"{blocking[0].message}. No new paper orders were placed.",
             "/risk",
         )
         record_audit(
@@ -259,7 +259,7 @@ async def run_cycle_for_user(
             actor="scheduler",
             resource_type="account",
             resource_id=account.id,
-            detail={"reason": blocking[0].message, "simulated": True},
+            detail={"reason": blocking[0].message, "trading_mode": "paper"},
         )
         db.flush()
         return result
@@ -404,7 +404,7 @@ async def run_cycle_for_user(
         _notify(
             db,
             user_id,
-            f"{result.executed} simulated order(s) placed",
+            f"{result.executed} paper order(s) placed",
             "Buy-low / sell-high executed against the simulation engine. "
             "No real funds moved.",
             "/trade",
@@ -429,7 +429,7 @@ async def run_cycle_for_user(
             # genuine "no signal" cycle. Without this, both produce an empty
             # ``decisions`` list and the failure is invisible in the audit log.
             "errors": result.errors,
-            "simulated": True,
+            "trading_mode": "paper",
             "live_trading": False,
         },
     )
@@ -466,7 +466,7 @@ def enqueue_due_users(db: Session) -> int:
         )
         if pending is not None:
             continue
-        queue.enqueue(user_id=user_id, event_type=AUTO_TRADE_EVENT, payload={"simulated": True})
+        queue.enqueue(user_id=user_id, event_type=AUTO_TRADE_EVENT, payload={"trading_mode": "paper"})
         queued += 1
     if queued:
         db.flush()
