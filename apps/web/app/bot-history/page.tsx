@@ -3,7 +3,7 @@
 import { Bot, Info, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { PageHeader, Shell } from "@/components/shell";
-import { Badge, Empty, ErrorState, Loading, Panel, SimulatedNote, Stat } from "@/components/ui";
+import { Badge, Empty, ErrorState, Loading, Panel, Stat } from "@/components/ui";
 import { api } from "@/lib/api";
 import { money, tone, when } from "@/lib/format";
 import type { BotReport } from "@/lib/types-readonly";
@@ -53,14 +53,14 @@ export default function BotHistoryPage() {
         }
       />
 
-      <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-warn/30 bg-warn/10 px-3 py-2">
-        <Bot className="h-3.5 w-3.5 shrink-0 text-warn" />
-        <span className="text-2xs font-semibold uppercase tracking-wide text-warn">
-          Simulated data
+      <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-ink-700/60 bg-ink-850 px-3 py-2">
+        <Bot className="h-3.5 w-3.5 shrink-0 text-accent" />
+        <span className="text-2xs font-semibold uppercase tracking-wide text-accent">
+          Live market data
         </span>
         <span className="text-2xs leading-relaxed text-slate-400">
-          Bot performance is paper trading. It is kept in separate tables from actual account data and
-          is never mixed into the portfolio figures.
+          Performance is marked to the live Binance public market feed. Bot history is kept in its own
+          tables and is never mixed into the portfolio figures.
         </span>
       </div>
 
@@ -160,12 +160,6 @@ export default function BotHistoryPage() {
             )}
           </Panel>
 
-          <div className="mt-4">
-            <SimulatedNote>
-              Every figure on this page is simulated paper-trading performance. No real funds are
-              involved and no order reaches a real exchange.
-            </SimulatedNote>
-          </div>
         </>
       )}
     </Shell>
