@@ -152,9 +152,11 @@ jobs:
           # answers 404, so the check could never pass.
           API="${API_URL%/}"
           case "$API" in */api/v1) ;; *) API="$API/api/v1";; esac
-          # The health endpoint reports the effective environment and whether
-          # the service is in simulated (paper-trading) mode. A production
-          # service that reports simulated=false is a drift alarm.
+          # The health endpoint reports the effective environment and the
+          # trading mode. A production service that is not in paper mode is a
+          # drift alarm. The field is `trading_mode` (value "paper"); the old
+          # `simulated` boolean was removed from HealthOut, so asserting it made
+          # this gate fail on every run and open a false drift issue.
           curl -fsS "$API/health" -o health.json || {
             echo "::error::Could not reach the production health endpoint at $API/health."
             exit 1
@@ -165,10 +167,10 @@ jobs:
           d = json.load(open("health.json"))
           print("| Field | Value |")
           print("| --- | --- |")
-          for k in ("status", "environment", "version", "simulated"):
+          for k in ("status", "environment", "version", "trading_mode"):
               print(f"| {k} | {d.get(k, 'n/a')} |")
-          if d.get("simulated") is not True:
-              raise SystemExit("DRIFT: production is not reporting simulated=true")
+          if d.get("trading_mode") != "paper":
+              raise SystemExit("DRIFT: production is not reporting trading_mode=paper")
           PY
 
       - name: Open an issue if drift was detected
