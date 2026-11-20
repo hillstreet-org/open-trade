@@ -161,7 +161,6 @@ async def create_order(
         detail={
             "symbol": order.symbol, "side": order.side.value,
             "quantity": str(order.quantity), "status": order.status.value,
-            "simulated": True,
         },
     )
     db.flush()
@@ -270,7 +269,7 @@ async def reset_account(
     record_audit(
         db, action="portfolio.reset", user_id=user.id, actor=user.email,
         resource_type="account", resource_id=account.id,
-        detail={"initial_capital": str(account.initial_capital), "simulated": True},
+        detail={"initial_capital": str(account.initial_capital)},
     )
     db.flush()
     return await get_portfolio(user=user, db=db)
