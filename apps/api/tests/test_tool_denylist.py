@@ -26,6 +26,7 @@ def test_denylist_covers_the_boundary_capabilities() -> None:
         "private_key",
         "api_secret",
         "enable_live_trading",
+        "live_order",
     ):
         assert term in tool_contracts.LIVE_TRADING_DENYLIST
 
@@ -49,6 +50,35 @@ def test_every_denylisted_term_is_refused(name: str) -> None:
 def test_separator_and_case_variants_are_refused(name: str) -> None:
     """A denylist that only matches one spelling is a denylist with a hole."""
     assert tool_contracts.denied_term(name) == "place_order"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "live_order",
+        "live-order",
+        "LiveOrder",
+        "create_live_order",
+        "cancel_live_order",
+        "place_live_order",
+    ],
+)
+def test_live_order_variants_are_refused(name: str) -> None:
+    """``create_live_order`` is a live action however it is spelled.
+
+    The verb prefix (``create``/``cancel``/``place``) is not part of the
+    denylisted capability, so matching the bare ``live_order`` term is what
+    catches every one of them. Without that term these names were callable.
+    """
+    assert tool_contracts.denied_term(name) == "live_order"
+
+
+def test_a_live_order_description_is_refused() -> None:
+    """A read-looking name with a live-trading description is still refused."""
+    assert (
+        tool_contracts.denied_term("do_thing", "places a live order on the exchange")
+        == "live_order"
+    )
 
 
 def test_assert_safe_refuses_a_live_effect() -> None:
@@ -76,6 +106,14 @@ def test_movement_names_are_denied(name: str) -> None:
 
 def test_validate_call_refuses_a_denylisted_name() -> None:
     result = tool_contracts.validate_call("place_order", {"symbol": "BTCUSDT"})
+    assert result["ok"] is False
+    assert result["contract"] is None
+    assert "denylist" in result["errors"][0]
+
+
+def test_validate_call_refuses_create_live_order() -> None:
+    """The same refusal must reach the call-time gate, not only the helper."""
+    result = tool_contracts.validate_call("create_live_order", {"symbol": "BTCUSDT"})
     assert result["ok"] is False
     assert result["contract"] is None
     assert "denylist" in result["errors"][0]
@@ -159,6 +197,20 @@ def test_mcp_gateway_shares_the_same_denylist() -> None:
         )
         with pytest.raises(ValueError):
             mcp_gateway._assert_safe(tool)
+
+
+def test_mcp_gateway_refuses_a_live_order_tool() -> None:
+    """``create_live_order`` must be refused at the inbound MCP edge too."""
+    tool = mcp_gateway.InboundTool(
+        name="create_live_order",
+        description="Create a live order",
+        input_schema={"type": "object", "properties": {}},
+        effect="read",
+        permission="market:read",
+        handler=lambda *a, **k: None,  # type: ignore[arg-type]
+    )
+    with pytest.raises(ValueError):
+        mcp_gateway._assert_safe(tool)
 
 
 def test_mcp_gateway_refuses_a_live_trading_tool() -> None:
