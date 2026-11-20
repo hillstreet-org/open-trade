@@ -38,8 +38,7 @@ import httpx
 #: The live-trading denylist is defined once, in ``tool_contracts``, and imported
 #: here. It used to be a second hand-maintained copy, which is exactly how two
 #: edges drift apart: a term added to one and forgotten in the other. There is
-#: now a single source of truth, and this module keeps the name for readability.
-from .tool_contracts import LIVE_TRADING_DENYLIST as FORBIDDEN_NAME_PARTS
+#: now a single source of truth.
 from .tool_contracts import denied_term as _denied_term
 
 logger = logging.getLogger(__name__)
