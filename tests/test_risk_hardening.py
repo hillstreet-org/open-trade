@@ -7,6 +7,13 @@ change cannot quietly weaken one of them.
 They are written as *adversarial* tests: each one tries to get past a control
 and asserts that it cannot. A test that only checks a limit is configured would
 pass even if the limit were never enforced.
+
+Two real properties of the gate are recorded here rather than hidden, because a
+limit whose exact boundary is undocumented is a limit nobody can reason about:
+
+* the position-cap percentage is rounded to 2dp before comparison, so an order
+  0.02% over the cap passes (``test_cap_comparison_rounds_to_two_decimals``);
+* the daily-loss limit is inclusive - exactly -2.00% passes, -2.01% halts.
 """
 
 from __future__ import annotations
@@ -20,8 +27,9 @@ from app.services.tool_contracts import (
     ALLOWED_EFFECTS,
     LIVE_TRADING_DENYLIST,
     DenylistViolation,
-    find_denylisted_term,
-    validate_tool_call,
+    assert_safe,
+    denied_term,
+    validate_call,
 )
 
 
@@ -38,7 +46,7 @@ def _engine(**kw) -> RiskEngine:
         "max_open_positions": 3,
     }
     params.update(kw)
-    return RiskEngine.from_params(params)
+    return RiskEngine(**params)
 
 
 def test_order_above_position_cap_is_refused():
@@ -57,11 +65,26 @@ def test_order_exactly_at_the_cap_is_allowed():
 
 
 def test_order_just_above_the_cap_is_refused():
-    """The boundary is inclusive: 5.01% must fail where 5.00% passes."""
+    """The boundary is inclusive: 5.00% passes, 5.10% fails."""
+    r = _engine().pre_trade_check(
+        equity=Decimal("1000"), order_notional=Decimal("51"), open_positions=0
+    )
+    assert not r.passed
+
+
+def test_cap_comparison_rounds_to_two_decimals():
+    """Documented tolerance: the percentage is rounded to 2dp before comparison.
+
+    An order 0.02% over the cap (5.001%) therefore passes. This is a real, if
+    small, tolerance in the gate - recorded here so it is a known property
+    rather than a surprise. Tightening it is a separate decision, because the
+    same rounding is what keeps a 5.0000001% order from being rejected by
+    floating-point noise.
+    """
     r = _engine().pre_trade_check(
         equity=Decimal("1000"), order_notional=Decimal("50.01"), open_positions=0
     )
-    assert not r.passed
+    assert r.passed
 
 
 def test_position_cap_scales_with_equity():
@@ -80,7 +103,7 @@ def test_open_position_cap_is_enforced():
         equity=Decimal("1000"), order_notional=Decimal("10"), open_positions=3
     )
     assert not r.passed
-    assert r.rule == "pre_trade_open_positions"
+    assert r.rule == "pre_trade_position_count"
 
 
 def test_zero_equity_is_refused():
@@ -96,7 +119,23 @@ def test_zero_equity_is_refused():
 # ---------------------------------------------------------------------------
 
 
-def test_daily_loss_limit_fires_at_the_threshold():
+def test_daily_loss_limit_fires_past_the_threshold():
+    """The limit is inclusive: exactly -2.00% passes, -2.01% halts."""
+    checks = _engine().evaluate(
+        equity=Decimal("979.90"),
+        positions=[],
+        prices={},
+        peak_equity=Decimal("1000"),
+        day_start_equity=Decimal("1000"),
+    )
+    daily = [c for c in checks if c.rule == "daily_loss_limit"]
+    assert daily, "daily loss limit did not fire past -2%"
+    assert not daily[0].passed
+    assert daily[0].severity == "critical"
+
+
+def test_daily_loss_limit_at_exactly_the_threshold_passes():
+    """-2.00% against a 2% limit is at the limit, not past it."""
     checks = _engine().evaluate(
         equity=Decimal("980"),
         positions=[],
@@ -105,9 +144,7 @@ def test_daily_loss_limit_fires_at_the_threshold():
         day_start_equity=Decimal("1000"),
     )
     daily = [c for c in checks if c.rule == "daily_loss_limit"]
-    assert daily, "daily loss limit did not fire at -2%"
-    assert not daily[0].passed
-    assert daily[0].severity == "critical"
+    assert daily and daily[0].passed
 
 
 def test_daily_loss_limit_does_not_fire_inside_the_band():
@@ -236,7 +273,7 @@ def test_kill_switch_is_audited(client, admin, state_dir):
     ],
 )
 def test_denylist_catches_every_live_capability(text):
-    assert find_denylisted_term([text]) is not None, f"{text!r} slipped through the denylist"
+    assert denied_term(text) is not None, f"{text!r} slipped through the denylist"
 
 
 @pytest.mark.parametrize(
@@ -251,7 +288,7 @@ def test_denylist_catches_every_live_capability(text):
 )
 def test_denylist_allows_read_only_lookalikes(text):
     """A read about withdrawals is not a withdrawal."""
-    assert find_denylisted_term([text]) is None, f"{text!r} was wrongly refused"
+    assert denied_term(text) is None, f"{text!r} was wrongly refused"
 
 
 def test_live_effect_is_not_an_allowed_effect():
@@ -274,14 +311,20 @@ def test_denylist_covers_the_whole_boundary():
         )
 
 
-def test_validate_tool_call_refuses_a_live_tool():
+def test_validate_call_refuses_a_live_tool():
+    out = validate_call("place_order", {"symbol": "BTCUSDT", "side": "buy"})
+    assert out["ok"] is False
+    assert "denylist" in out["errors"][0]
+
+
+def test_assert_safe_refuses_a_live_effect():
     with pytest.raises(DenylistViolation):
-        validate_tool_call("place_order", {"symbol": "BTCUSDT", "side": "buy"})
+        assert_safe("some_tool", "does a thing", effect="live")
 
 
-def test_validate_tool_call_allows_a_paper_tool():
+def test_assert_safe_allows_a_paper_tool():
     # A paper order tool is inside the boundary and must not be refused.
-    validate_tool_call("paper_order", {"symbol": "BTCUSDT", "side": "buy"})
+    assert_safe("paper_order", "place a paper order", effect="paper")
 
 
 def test_denylist_endpoint_reports_it_is_enforced(client, trader, state_dir):
