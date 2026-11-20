@@ -281,6 +281,67 @@ export const api = {
     patch<Integration>(`/integrations/${id}`, body),
   disconnectIntegration: (id: string) => del<void>(`/integrations/${id}`),
 
+  // tool contracts and the live-trading denylist
+  toolContracts: () =>
+    get<{
+      tools: {
+        name: string;
+        description: string;
+        input_schema: Record<string, unknown>;
+        effect: string;
+        connector: string;
+        permission: string;
+      }[];
+      count: number;
+      effects: string[];
+    }>("/tools"),
+  toolDenylist: () =>
+    get<{ denylist: string[]; enforced: boolean; note: string }>("/tools/denylist"),
+  validateToolCall: (name: string, args: Record<string, unknown>) =>
+    post<{ ok: boolean; errors: string[]; contract: Record<string, unknown> | null }>(
+      "/tools/validate",
+      { name, arguments: args },
+    ),
+
+  // AI provider failover chain
+  aiChain: () =>
+    get<{
+      chain: {
+        position: number;
+        provider_id: string;
+        provider: string;
+        display_name: string;
+        base_url: string;
+        models: string[];
+        is_default: boolean;
+        last_test_ok: boolean;
+        last_test_error: string | null;
+        last_tested_at: string | null;
+        in_cooldown: boolean;
+        cooldown_remaining_seconds: number;
+      }[];
+      count: number;
+      max_attempts: number;
+      cooldown_seconds: number;
+    }>("/ai-providers/chain"),
+  testAiChain: () =>
+    post<{
+      ok: boolean;
+      provider: string | null;
+      model: string | null;
+      text: string | null;
+      error: string | null;
+      attempts: {
+        provider: string;
+        model: string | null;
+        ok: boolean;
+        status_code: number | null;
+        error: string | null;
+        latency_ms: number;
+      }[];
+    }>("/ai-providers/chain/test"),
+  resetAiChain: () => post<{ ok: boolean }>("/ai-providers/chain/reset"),
+
   // custom MCP servers (inbound and outbound)
   mcpServers: () => get<McpServer[]>("/integrations/mcp"),
   mcpTemplates: () => get<McpTemplate[]>("/integrations/mcp/templates"),

@@ -12,6 +12,7 @@ import {
   ChevronsLeft,
   ChevronsRight,
   Coins,
+  Cpu,
   FlaskConical,
   LayoutDashboard,
   LineChart,
@@ -54,7 +55,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       { href: "/market", label: "Market Overview", icon: CandlestickChart },
       { href: "/market-data", label: "Market Data", icon: LineChart },
       { href: "/trade", label: "Paper Trading", icon: Activity },
-      { href: "/portfolio", label: "Virtual Portfolio", icon: Wallet },
+      { href: "/portfolio", label: "Portfolio", icon: Wallet },
       { href: "/analytics", label: "Performance", icon: BarChart3 },
     ],
   },
@@ -63,6 +64,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
     items: [
       { href: "/agent", label: "AI Agent", icon: Bot },
       { href: "/agent/layer", label: "Agent Layer", icon: Sparkles },
+      { href: "/ai-providers", label: "AI Providers", icon: Cpu },
       { href: "/research", label: "Strategy Research", icon: FlaskConical },
       { href: "/risk", label: "Risk Monitoring", icon: ShieldAlert },
       { href: "/journal", label: "Trade Journal", icon: BookOpen },
@@ -258,7 +260,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
               <p className="truncate text-sm font-semibold tracking-tight text-slate-100">
                 Open Trade
               </p>
-              <p className="text-2xs text-slate-500">Paper trading workspace</p>
+              <p className="text-2xs text-slate-500">Trading workspace</p>
             </div>
           )}
           <button
@@ -323,7 +325,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Top bar: mobile menu, simulated badge, notification bell. */}
+        {/* Top bar: mobile menu, notification bell. */}
         <header className="sticky top-0 z-20 flex items-center gap-2 border-b border-ink-700/60 bg-ink-950/85 px-3 py-2 backdrop-blur">
           <button
             type="button"
@@ -334,9 +336,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <LayoutDashboard className="h-4 w-4" />
           </button>
           <span className="text-sm font-semibold text-slate-100 lg:hidden">Open Trade</span>
-          <span className="rounded border border-warn/30 bg-warn/10 px-1.5 py-0.5 text-2xs font-medium uppercase text-warn">
-            Simulated
-          </span>
 
           <div className="relative ml-auto flex items-center gap-1">
             <NotificationBell onOpen={openNotifications} />

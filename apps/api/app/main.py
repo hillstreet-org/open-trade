@@ -16,6 +16,7 @@ from .ratelimit import RateLimitMiddleware
 from .routers import (
     agent,
     agent_layer,
+    ai_failover,
     ai_providers,
     analytics,
     auth,
@@ -35,6 +36,7 @@ from .routers import (
     risk,
     settings as settings_router,
     strategy,
+    tools,
 )
 from .scheduler import scheduler
 from .services import shutdown_services, startup_services
@@ -174,6 +176,8 @@ for router in (
     binance_earn.router,
     binance_readonly.router,
     ai_providers.router,
+    ai_failover.router,
+    tools.router,
     notifications.router,
     integrations.router,
     mcp_tokens.router,

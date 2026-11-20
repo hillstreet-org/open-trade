@@ -1,26 +1,52 @@
 "use client";
 
-import { Plug, Power, Trash2 } from "lucide-react";
+import { Plug, Power, RefreshCw, Trash2, Wrench, ShieldCheck, ShieldOff, KeyRound, CheckCircle2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { PageHeader, Shell } from "@/components/shell";
 import { McpAndTokens } from "@/components/mcp-and-tokens";
-import { Badge, Empty, ErrorState, Loading, Panel, SimulatedNote } from "@/components/ui";
+import { Badge, Empty, ErrorState, Loading, Panel } from "@/components/ui";
 import { api } from "@/lib/api";
 import { ago } from "@/lib/format";
 import type { Integration } from "@/lib/types";
 
+type ToolContract = {
+  name: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+  effect: string;
+  connector: string;
+  permission: string;
+};
+
+/** Per-connector presentation. A catalog entry with no entry here still renders
+ *  with a sensible default rather than a blank card. */
+const PRESENTATION: Record<string, { category: string; auth: string; glyph: string }> = {
+  open_connect: { category: "Trading workspace", auth: "OAuth 2.0", glyph: "OC" },
+  composio: { category: "App connectors", auth: "OAuth 2.0", glyph: "CO" },
+  binance_public: { category: "Market data", auth: "Public — no key", glyph: "BN" },
+};
+
 export default function IntegrationsPage() {
   const [catalog, setCatalog] = useState<{ provider: string; display_name: string; description: string }[]>([]);
   const [connected, setConnected] = useState<Integration[]>([]);
+  const [tools, setTools] = useState<ToolContract[]>([]);
+  const [denylist, setDenylist] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [c, i] = await Promise.all([api.integrationCatalog(), api.integrations()]);
+      const [c, i, t, d] = await Promise.all([
+        api.integrationCatalog(),
+        api.integrations(),
+        api.toolContracts().catch(() => ({ tools: [] as ToolContract[] })),
+        api.toolDenylist().catch(() => ({ denylist: [] as string[] })),
+      ]);
       setCatalog(c);
       setConnected(i);
+      setTools(t.tools ?? []);
+      setDenylist(d.denylist ?? []);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -36,6 +62,19 @@ export default function IntegrationsPage() {
   async function connect(provider: string) {
     setBusy(provider);
     try {
+      // OAuth connectors go through the three-step handshake; a public data
+      // source connects immediately. The API decides which, so the page asks
+      // for an authorize URL and only falls back to a direct connect when the
+      // provider has no OAuth flow.
+      try {
+        const auth = await api.authorizeIntegration(provider);
+        if (auth?.authorize_url) {
+          window.location.href = auth.authorize_url;
+          return;
+        }
+      } catch {
+        // No OAuth flow for this provider — fall through to a direct connect.
+      }
       await api.connectIntegration(provider);
       await load();
     } catch (err) {
@@ -49,7 +88,12 @@ export default function IntegrationsPage() {
     <Shell>
       <PageHeader
         title="Integrations"
-        description="Connectors for market data, notifications and agent tooling. Credentials are held by the provider, never by Open Trade, and never enter a model context."
+        description="Connect the apps your agents work with. Credentials stay with the provider — Open Trade stores a connection reference, never a password — and every tool a connector exposes is declared with a JSON-Schema contract and checked against a hard live-trading denylist."
+        actions={
+          <button className="btn" onClick={() => void load()} disabled={loading}>
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} /> Refresh
+          </button>
+        }
       />
 
       {loading ? (
@@ -62,32 +106,86 @@ export default function IntegrationsPage() {
         </Panel>
       ) : (
         <div className="space-y-4">
-          <Panel title="Available connectors" subtitle="Register a connector to enable it for this account">
+          {error && (
+            <div className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-2xs text-danger">
+              {error}
+            </div>
+          )}
+
+          <Panel title="Connectors" subtitle="Connect an app to make its tools available to your agents">
             {catalog.length === 0 ? (
               <Empty icon={<Plug className="h-6 w-6" />} title="No connectors available" body="The integration catalog is empty." />
             ) : (
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {catalog.map((c) => {
                   const existing = connected.find((i) => i.provider === c.provider);
+                  const meta = PRESENTATION[c.provider] ?? {
+                    category: "Connector",
+                    auth: "OAuth 2.0",
+                    glyph: c.provider.slice(0, 2).toUpperCase(),
+                  };
+                  const connectorTools = tools.filter((t) => t.connector === c.provider);
+                  const isConnected = existing?.status === "connected";
                   return (
-                    <div key={c.provider} className="rounded-lg border border-ink-700/60 bg-ink-850/50 p-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="text-xs font-medium text-slate-200">{c.display_name}</p>
-                          <p className="mt-0.5 text-2xs leading-relaxed text-slate-500">{c.description}</p>
+                    <div
+                      key={c.provider}
+                      className="flex flex-col rounded-xl border border-ink-700/60 bg-ink-850/40 p-3.5 transition hover:border-ink-600"
+                    >
+                      <div className="flex items-start gap-2.5">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-2xs font-semibold tracking-wide text-accent">
+                          {meta.glyph}
                         </div>
-                        {existing && (
-                          <Badge tone={existing.status === "connected" ? "good" : existing.status === "error" ? "bad" : "neutral"}>
-                            {existing.status}
-                          </Badge>
-                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <p className="truncate text-xs font-semibold text-slate-100">{c.display_name}</p>
+                            {isConnected && <CheckCircle2 className="h-3 w-3 shrink-0 text-good" />}
+                          </div>
+                          <p className="text-2xs text-slate-600">{meta.category}</p>
+                        </div>
+                        <Badge
+                          tone={isConnected ? "good" : existing?.status === "error" ? "bad" : "neutral"}
+                        >
+                          {existing?.status ?? "available"}
+                        </Badge>
                       </div>
-                      <div className="mt-2.5 flex items-center justify-between">
-                        <span className="text-2xs text-slate-600">
+
+                      <p className="mt-2 min-h-[2.5rem] text-2xs leading-relaxed text-slate-500">
+                        {c.description}
+                      </p>
+
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-2xs text-slate-600">
+                        <span className="inline-flex items-center gap-1 rounded border border-ink-700/60 px-1.5 py-0.5">
+                          <KeyRound className="h-2.5 w-2.5" /> {meta.auth}
+                        </span>
+                        <span className="inline-flex items-center gap-1 rounded border border-ink-700/60 px-1.5 py-0.5">
+                          <Wrench className="h-2.5 w-2.5" /> {connectorTools.length} tool
+                          {connectorTools.length === 1 ? "" : "s"}
+                        </span>
+                      </div>
+
+                      <div className="mt-3 flex items-center justify-between gap-2 border-t border-ink-800/60 pt-2.5">
+                        <span className="truncate text-2xs text-slate-600">
                           {existing ? `last sync ${ago(existing.last_sync_at)}` : "not connected"}
                         </span>
                         {existing ? (
-                          <div className="flex gap-1.5">
+                          <div className="flex shrink-0 gap-1.5">
+                            <button
+                              className="btn px-2 py-1 text-2xs"
+                              disabled={busy === existing.id}
+                              onClick={async () => {
+                                setBusy(existing.id);
+                                try {
+                                  await api.syncIntegration(existing.id);
+                                  await load();
+                                } catch (err) {
+                                  setError(err instanceof Error ? err.message : String(err));
+                                } finally {
+                                  setBusy(null);
+                                }
+                              }}
+                            >
+                              <RefreshCw className={`h-3 w-3 ${busy === existing.id ? "animate-spin" : ""}`} /> Sync
+                            </button>
                             <button
                               className="btn px-2 py-1 text-2xs"
                               onClick={async () => {
@@ -109,7 +207,7 @@ export default function IntegrationsPage() {
                           </div>
                         ) : (
                           <button
-                            className="btn btn-primary px-2 py-1 text-2xs"
+                            className="btn btn-primary shrink-0 px-2.5 py-1 text-2xs"
                             disabled={busy === c.provider}
                             onClick={() => void connect(c.provider)}
                           >
@@ -148,12 +246,83 @@ export default function IntegrationsPage() {
             )}
           </Panel>
 
-          <McpAndTokens />
+          <Panel
+            title="Tool contracts"
+            subtitle="Every tool a connector exposes, with its JSON-Schema input and declared effect"
+          >
+            {tools.length === 0 ? (
+              <Empty
+                icon={<Wrench className="h-5 w-5" />}
+                title="No tool contracts"
+                body="The tool catalogue is empty or the API is unreachable."
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b border-ink-700/60 text-left text-2xs uppercase tracking-wide text-slate-500">
+                      <th className="pb-2 pr-3 font-medium">Tool</th>
+                      <th className="pb-2 pr-3 font-medium">Connector</th>
+                      <th className="pb-2 pr-3 font-medium">Effect</th>
+                      <th className="pb-2 pr-3 font-medium">Permission</th>
+                      <th className="pb-2 font-medium">Arguments</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {tools.map((t) => {
+                      const props = Object.keys(
+                        (t.input_schema?.properties as Record<string, unknown>) ?? {},
+                      );
+                      return (
+                        <tr key={t.name} className="border-b border-ink-800/60 last:border-0">
+                          <td className="py-2 pr-3">
+                            <p className="font-medium text-slate-200">{t.name}</p>
+                            <p className="text-2xs text-slate-600">{t.description}</p>
+                          </td>
+                          <td className="py-2 pr-3 text-slate-400">{t.connector}</td>
+                          <td className="py-2 pr-3">
+                            <Badge tone={t.effect === "paper" ? "warn" : "info"}>{t.effect}</Badge>
+                          </td>
+                          <td className="py-2 pr-3 font-mono text-2xs text-slate-500">{t.permission}</td>
+                          <td className="py-2 font-mono text-2xs text-slate-500">
+                            {props.length ? props.join(", ") : "—"}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Panel>
 
-          <SimulatedNote>
-            Connectors here are registered for the simulated workspace. No connector can place a real
-            order or move real funds.
-          </SimulatedNote>
+          <Panel
+            title="Live-trading denylist"
+            subtitle="Refused at contract registration and again at call validation"
+          >
+            <div className="mb-2 flex items-center gap-2">
+              <ShieldCheck className="h-3.5 w-3.5 text-good" />
+              <span className="text-2xs text-slate-400">
+                Enforced. No flag, role or environment variable turns this off.
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {denylist.length === 0 ? (
+                <span className="text-2xs text-slate-600">Denylist unavailable.</span>
+              ) : (
+                denylist.map((term) => (
+                  <span
+                    key={term}
+                    className="inline-flex items-center gap-1 rounded border border-danger/25 bg-danger/5 px-1.5 py-0.5 font-mono text-2xs text-danger/90"
+                  >
+                    <ShieldOff className="h-2.5 w-2.5" /> {term}
+                  </span>
+                ))
+              )}
+            </div>
+          </Panel>
+
+          <McpAndTokens />
         </div>
       )}
     </Shell>

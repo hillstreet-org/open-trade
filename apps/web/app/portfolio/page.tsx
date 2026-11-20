@@ -3,7 +3,7 @@
 import { RefreshCw, RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { PageHeader, Shell } from "@/components/shell";
-import { Badge, Empty, ErrorState, Loading, Panel, SimulatedNote, Stat } from "@/components/ui";
+import { Badge, Empty, ErrorState, Loading, Panel, Stat } from "@/components/ui";
 import { api } from "@/lib/api";
 import { ago, money, pct, php, qty, tone, when } from "@/lib/format";
 import type { LedgerEntry, Portfolio } from "@/lib/types";
@@ -33,7 +33,7 @@ export default function PortfolioPage() {
   }, [load]);
 
   async function reset() {
-    if (!window.confirm("Reset the simulated portfolio back to its initial virtual capital? This clears positions and orders."))
+    if (!window.confirm("Reset the portfolio back to its initial capital? This clears positions and orders."))
       return;
     setBusy(true);
     try {
@@ -51,8 +51,8 @@ export default function PortfolioPage() {
   return (
     <Shell>
       <PageHeader
-        title="Virtual Portfolio"
-        description="A simulated account funded with ₱500 of virtual capital, converted to USDT at a recorded FX rate. Every line in the ledger is simulated."
+        title="Portfolio"
+        description="Account funded with ₱500 of initial capital, converted to USDT at a recorded FX rate and marked to the live Binance public market feed."
         actions={
           <>
             <button className="btn" onClick={() => void load()}>
@@ -96,7 +96,7 @@ export default function PortfolioPage() {
           </div>
 
           <div className="grid gap-4 lg:grid-cols-3">
-            <Panel title="Account" subtitle="Simulated paper account" className="lg:col-span-1">
+            <Panel title="Account" subtitle="Balances and P&L" className="lg:col-span-1">
               <dl className="space-y-2 text-xs">
                 {[
                   ["Account", portfolio?.name ?? "—"],
@@ -128,7 +128,7 @@ export default function PortfolioPage() {
               {!portfolio?.positions.length ? (
                 <Empty
                   title="No holdings"
-                  body="The simulated account is fully in cash. Open a position from Paper Trading to see it here."
+                  body="The account is fully in cash. Open a position from Paper Trading to see it here."
                 />
               ) : (
                 <table className="w-full">
@@ -167,7 +167,7 @@ export default function PortfolioPage() {
             </Panel>
           </div>
 
-          <Panel title="Ledger" subtitle="Append-only record of every simulated cash movement">
+          <Panel title="Ledger" subtitle="Append-only record of every cash movement">
             {ledger.length === 0 ? (
               <Empty title="Ledger is empty" body="The opening deposit and every subsequent fill, fee and P&L booking appear here." />
             ) : (
@@ -214,7 +214,6 @@ export default function PortfolioPage() {
             )}
           </Panel>
 
-          <SimulatedNote />
         </div>
       )}
     </Shell>

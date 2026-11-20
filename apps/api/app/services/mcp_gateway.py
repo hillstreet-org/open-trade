@@ -35,27 +35,16 @@ from typing import Any, Awaitable, Callable, Mapping
 
 import httpx
 
+#: The live-trading denylist is defined once, in ``tool_contracts``, and imported
+#: here. It used to be a second hand-maintained copy, which is exactly how two
+#: edges drift apart: a term added to one and forgotten in the other. There is
+#: now a single source of truth.
+from .tool_contracts import denied_term as _denied_term
+
 logger = logging.getLogger(__name__)
 
 #: Effects an inbound tool may declare. ``live`` is deliberately absent.
 ALLOWED_EFFECTS = frozenset({"read", "paper"})
-
-#: Substrings that would make a tool live-trading capable. Mirrors the agent
-#: gateway's denylist so the two edges cannot drift apart.
-FORBIDDEN_NAME_PARTS = (
-    "place_order",
-    "submit_order",
-    "create_order",
-    "cancel_order",
-    "withdraw",
-    "transfer",
-    "private_key",
-    "api_secret",
-    "sign_transaction",
-    "live_order",
-    "real_money",
-    "exchange_order",
-)
 
 
 class McpError(Exception):
@@ -89,10 +78,9 @@ def _assert_safe(tool: InboundTool) -> None:
             f"tool {tool.name!r} declares effect {tool.effect!r}; "
             f"only {sorted(ALLOWED_EFFECTS)} are permitted"
         )
-    lowered = tool.name.lower()
-    for part in FORBIDDEN_NAME_PARTS:
-        if part in lowered:
-            raise ValueError(f"tool {tool.name!r} looks live-trading capable ({part!r})")
+    term = _denied_term(tool.name, tool.description)
+    if term is not None:
+        raise ValueError(f"tool {tool.name!r} looks live-trading capable ({term!r})")
 
 
 # ---------------------------------------------------------------------------
