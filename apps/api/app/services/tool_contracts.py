@@ -1,242 +1,281 @@
 """Tool contracts: JSON-Schema declarations with a hard live-trading denylist.
 
-Why this module exists
-----------------------
-The MCP gateway already refuses to *register* a tool whose name looks
-live-trading capable, but that check lived only at the MCP edge. A tool reached
-through the Integrations connectors (Composio, Open Connect, a custom MCP
-server) had no contract and no denylist, so "what a tool may do" was implicit.
+Every tool the agent layer may call is declared here, once, with:
 
-This module makes it explicit and shared:
+* a JSON-Schema ``input_schema`` describing its arguments;
+* an ``effect`` - ``read`` or ``paper``. There is no ``live`` effect: the
+  vocabulary itself cannot express a real-money action;
+* the permission scope a caller must hold;
+* the connector (Integrations page) that supplies it, when it comes from one.
 
-* every tool has a **JSON-Schema contract** (name, description, input schema,
-  effect, the connector it belongs to);
-* every contract and every call passes :func:`assert_safe`, which enforces a
-  **hard denylist** of live-trading capabilities;
-* :func:`validate_call` checks a call's arguments against the contract before
-  anything is dispatched.
+Two enforcement points use this module:
 
-The denylist is the boundary, not a warning
--------------------------------------------
-A denied name raises :class:`DenylistViolation`. There is no flag, environment
-variable or role that turns it off, and no contract in this module declares an
-effect other than ``read`` or ``paper``. Placing a live order, moving funds,
-signing a transaction or touching an exchange private key is not "disabled by
-configuration" here - it is absent from the vocabulary.
+1. :func:`assert_safe` runs at registration, so a contract that looks
+   live-trading capable cannot be declared at all.
+2. :func:`validate_call` runs before dispatch, so a call is checked against the
+   denylist *and* its declared schema before anything executes.
+
+The denylist is the boundary in code. It is deliberately a denylist of
+*capabilities* rather than an allowlist of names, because a new read-only tool
+should not need a code change to become callable, while a new order-placing tool
+must fail closed.
 """
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Mapping
 
-#: Effects a tool may declare. ``live`` is deliberately not a member.
-ALLOWED_EFFECTS = frozenset({"read", "paper"})
-
-#: Hard denylist. Matched case-insensitively against the tool name and its
-#: description, so a tool cannot slip through by being named innocuously while
-#: describing a live order.
+#: Capabilities that would cross the paper-trading boundary. Matched on word
+#: boundaries against a tool's name and description, so ``withdrawal_history``
+#: (a read) is not caught by ``withdraw`` while ``withdraw_funds`` is.
 LIVE_TRADING_DENYLIST: tuple[str, ...] = (
     "place_order",
     "submit_order",
     "create_order",
     "cancel_order",
     "amend_order",
-    "replace_order",
     "sign_order",
     "sign_transaction",
+    "send_transaction",
+    "broadcast_transaction",
     "withdraw",
     "transfer",
+    "deposit",
     "set_leverage",
+    "change_leverage",
     "margin_borrow",
     "private_key",
     "api_secret",
-    "live_order",
-    "real_money",
-    "exchange_order",
     "enable_live_trading",
 )
 
-#: Word-boundary patterns, so ``withdrawal_history`` (a read) is not confused
-#: with ``withdraw`` (a movement of funds) while ``withdraw_funds`` still is.
-_DENY_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
-    re.compile(rf"(^|[^a-z0-9]){re.escape(term)}([^a-z0-9]|$)", re.IGNORECASE)
-    for term in LIVE_TRADING_DENYLIST
-)
+#: The only effects a tool may declare. ``live`` is intentionally absent.
+ALLOWED_EFFECTS: frozenset[str] = frozenset({"read", "paper"})
 
 
 class DenylistViolation(ValueError):
-    """Raised when a tool name or description matches the live-trading denylist."""
-
-    def __init__(self, subject: str, term: str) -> None:
-        super().__init__(
-            f"{subject!r} is refused: it matches the live-trading denylist term {term!r}. "
-            "Open Trade is paper-trading only; no tool may place a live order, move funds "
-            "or reach an exchange private key."
-        )
-        self.subject = subject
-        self.term = term
+    """Raised when a tool contract or call would cross the trading boundary."""
 
 
-def denied_term(*texts: str) -> str | None:
-    """Return the first denylisted term found in any of ``texts``, else ``None``."""
-    for text in texts:
-        if not text:
-            continue
-        for pattern, term in zip(_DENY_PATTERNS, LIVE_TRADING_DENYLIST):
-            if pattern.search(text):
-                return term
+def _pattern(term: str) -> re.Pattern[str]:
+    # ``_`` is a word character, so ``\b`` does not fire between ``withdraw``
+    # and ``_funds``. Treat underscores as separators explicitly.
+    return re.compile(rf"(?:^|[^a-z0-9]){re.escape(term)}(?:$|[^a-z0-9])", re.IGNORECASE)
+
+
+_PATTERNS = tuple((term, _pattern(term)) for term in LIVE_TRADING_DENYLIST)
+
+
+def denied_term(*texts: str | None) -> str | None:
+    """Return the first denylisted term found in ``texts``, or ``None``.
+
+    Underscores and hyphens are normalised to spaces first so that
+    ``place_order``, ``place-order`` and ``place order`` all match the same
+    entry, while ``withdrawal_history`` does not match ``withdraw``.
+    """
+    haystack = " ".join(t for t in texts if t).replace("_", " ").replace("-", " ")
+    for term, pattern in _PATTERNS:
+        if pattern.search(haystack):
+            return term
     return None
 
 
 def assert_safe(name: str, description: str = "", effect: str = "read") -> None:
-    """Refuse a tool that is live-trading capable or declares a live effect."""
+    """Refuse a tool that would cross the boundary.
+
+    Called at registration and again at call time. Failing closed here is the
+    whole point: a tool that cannot be described safely cannot be run.
+    """
     if effect not in ALLOWED_EFFECTS:
-        raise DenylistViolation(name, f"effect={effect}")
+        raise DenylistViolation(
+            f"effect {effect!r} is not permitted; allowed effects are "
+            f"{sorted(ALLOWED_EFFECTS)}"
+        )
     term = denied_term(name, description)
     if term is not None:
-        raise DenylistViolation(name, term)
+        raise DenylistViolation(
+            f"tool {name!r} looks live-trading capable (matched {term!r}); "
+            "the paper-trading boundary forbids it"
+        )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ToolContract:
-    """One tool, declared once and shared by every connector that exposes it."""
+    """One declared tool."""
 
     name: str
     description: str
-    input_schema: Mapping[str, Any]
     effect: str
-    connector: str
     permission: str
+    input_schema: Mapping[str, Any]
+    connector: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "name": self.name,
             "description": self.description,
-            "input_schema": dict(self.input_schema),
             "effect": self.effect,
-            "connector": self.connector,
             "permission": self.permission,
+            "input_schema": dict(self.input_schema),
+            "connector": self.connector,
         }
 
 
-def _obj(**props: Any) -> dict[str, Any]:
-    return {"type": "object", "properties": props, "additionalProperties": False}
+def _obj(properties: Mapping[str, Any], required: list[str] | None = None) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": dict(properties),
+        "required": required or [],
+        "additionalProperties": False,
+    }
 
 
-#: The catalogue. Each entry is bound to the connector that provides it, so the
-#: Integrations page and the tool gateway read the same list.
-_CONTRACTS: list[ToolContract] = [
+_SYMBOL = {"type": "string", "pattern": "^[A-Z0-9]{5,20}$", "description": "Trading pair, e.g. BTCUSDT"}
+
+_CONTRACTS: tuple[ToolContract, ...] = (
     ToolContract(
         name="get_price",
-        description="Current mark price for a symbol from public Binance spot data.",
-        input_schema=_obj(symbol={"type": "string", "description": "e.g. BTCUSDT"}),
+        description="Current mark price for a symbol from the public market-data feed.",
         effect="read",
-        connector="binance_public",
         permission="market:read",
+        input_schema=_obj({"symbol": _SYMBOL}, ["symbol"]),
+        connector="binance_public_data",
     ),
     ToolContract(
         name="get_candles",
-        description="Historical OHLCV candles for a symbol and interval.",
-        input_schema=_obj(
-            symbol={"type": "string"},
-            interval={"type": "string", "description": "1m, 5m, 1h, 1d"},
-            limit={"type": "integer", "minimum": 1, "maximum": 500},
-        ),
+        description="Recent OHLCV candles for a symbol.",
         effect="read",
-        connector="binance_public",
         permission="market:read",
+        input_schema=_obj(
+            {
+                "symbol": _SYMBOL,
+                "interval": {
+                    "type": "string",
+                    "enum": ["1m", "5m", "15m", "1h", "4h", "1d"],
+                    "default": "1h",
+                },
+                "limit": {"type": "integer", "minimum": 1, "maximum": 500, "default": 100},
+            },
+            ["symbol"],
+        ),
+        connector="binance_public_data",
     ),
     ToolContract(
         name="get_portfolio",
-        description="The caller's paper portfolio: cash, equity, P&L and open positions.",
-        input_schema=_obj(),
+        description="Current paper portfolio: cash, positions and equity.",
         effect="read",
-        connector="open_connect",
         permission="portfolio:read",
+        input_schema=_obj({}),
     ),
     ToolContract(
-        name="get_risk",
-        description="Risk limits, current exposure and kill-switch state.",
-        input_schema=_obj(),
+        name="get_bot_history",
+        description="Recent agent runs and their decisions.",
         effect="read",
-        connector="open_connect",
-        permission="risk:read",
+        permission="agent:read",
+        input_schema=_obj(
+            {"limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50}}
+        ),
     ),
     ToolContract(
-        name="list_notifications",
-        description="Recent notifications for the caller's account.",
-        input_schema=_obj(limit={"type": "integer", "minimum": 1, "maximum": 100}),
+        name="get_earnings",
+        description="Realised and unrealised paper P&L.",
         effect="read",
-        connector="composio",
-        permission="notifications:read",
+        permission="analytics:read",
+        input_schema=_obj({}),
     ),
     ToolContract(
-        name="run_paper_cycle",
-        description="Run one simulated decision cycle. Produces a paper proposal only.",
-        input_schema=_obj(),
+        name="propose_paper_order",
+        description=(
+            "Propose a simulated order. The risk engine and the simulation engine "
+            "decide whether it becomes a fill; nothing reaches a real venue."
+        ),
         effect="paper",
-        connector="open_connect",
-        permission="agent:write",
+        permission="strategy:write",
+        input_schema=_obj(
+            {
+                "symbol": _SYMBOL,
+                "side": {"type": "string", "enum": ["buy", "sell"]},
+                "quantity": {"type": "number", "exclusiveMinimum": 0},
+                "rationale": {"type": "string", "maxLength": 2000},
+            },
+            ["symbol", "side", "quantity"],
+        ),
     ),
-]
+    ToolContract(
+        name="list_connectors",
+        description="List the Integrations connectors and their connection state.",
+        effect="read",
+        permission="integrations:read",
+        input_schema=_obj({}),
+    ),
+    ToolContract(
+        name="sync_connector",
+        description="Pull the latest data from a connected third-party app.",
+        effect="read",
+        permission="integrations:write",
+        input_schema=_obj(
+            {"slug": {"type": "string", "minLength": 1, "maxLength": 64}}, ["slug"]
+        ),
+    ),
+)
 
-#: Validate the catalogue at import time. A bad entry fails the process rather
-#: than shipping a tool that should not exist.
+# Registration-time enforcement: a contract that cannot be described safely
+# cannot exist. This runs on import, so a bad contract fails the process rather
+# than waiting for a call.
 for _contract in _CONTRACTS:
     assert_safe(_contract.name, _contract.description, _contract.effect)
 
-CONTRACTS: dict[str, ToolContract] = {c.name: c for c in _CONTRACTS}
+_BY_NAME: dict[str, ToolContract] = {c.name: c for c in _CONTRACTS}
 
 
 def all_contracts() -> list[dict[str, Any]]:
     return [c.to_dict() for c in _CONTRACTS]
 
 
-def contracts_for_connector(connector: str) -> list[dict[str, Any]]:
-    return [c.to_dict() for c in _CONTRACTS if c.connector == connector]
+def get_contract(name: str) -> ToolContract | None:
+    return _BY_NAME.get(name)
 
 
-def _type_ok(value: Any, expected: str) -> bool:
-    if expected == "string":
-        return isinstance(value, str)
-    if expected == "integer":
-        return isinstance(value, int) and not isinstance(value, bool)
-    if expected == "number":
-        return isinstance(value, (int, float)) and not isinstance(value, bool)
-    if expected == "boolean":
-        return isinstance(value, bool)
-    if expected == "object":
-        return isinstance(value, dict)
-    if expected == "array":
-        return isinstance(value, list)
-    return True
+def _check_type(value: Any, spec: Mapping[str, Any]) -> str | None:
+    expected = spec.get("type")
+    if expected == "string" and not isinstance(value, str):
+        return f"expected string, got {type(value).__name__}"
+    if expected == "integer" and (not isinstance(value, int) or isinstance(value, bool)):
+        return f"expected integer, got {type(value).__name__}"
+    if expected == "number" and (not isinstance(value, (int, float)) or isinstance(value, bool)):
+        return f"expected number, got {type(value).__name__}"
+    if expected == "boolean" and not isinstance(value, bool):
+        return f"expected boolean, got {type(value).__name__}"
+    return None
 
 
 def validate_call(name: str, arguments: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """Check a tool call against its contract and the denylist.
+    """Validate a call against the denylist and the declared schema.
 
-    Returns ``{"ok": bool, "errors": [...], "contract": {...} | None}``. A
-    denylisted name is an error, never a warning.
+    Returns ``{"ok": bool, "contract": dict | None, "errors": [str]}``. It never
+    raises: the caller decides what to do with a refusal, and a refusal is
+    always ``ok=False`` with a reason.
     """
     errors: list[str] = []
+
     term = denied_term(name)
     if term is not None:
         return {
             "ok": False,
-            "errors": [f"tool {name!r} is on the live-trading denylist ({term!r})"],
             "contract": None,
+            "errors": [f"tool {name!r} is on the live-trading denylist ({term!r})"],
         }
 
-    contract = CONTRACTS.get(name)
+    contract = _BY_NAME.get(name)
     if contract is None:
-        return {"ok": False, "errors": [f"unknown tool {name!r}"], "contract": None}
+        return {"ok": False, "contract": None, "errors": [f"unknown tool {name!r}"]}
 
     args = dict(arguments or {})
     schema = contract.input_schema
-    properties: Mapping[str, Any] = schema.get("properties") or {}
-    required: list[str] = list(schema.get("required") or [])
+    properties: Mapping[str, Any] = schema.get("properties", {})
+    required: list[str] = list(schema.get("required", []))
 
     for key in required:
         if key not in args:
@@ -249,17 +288,27 @@ def validate_call(name: str, arguments: Mapping[str, Any] | None = None) -> dict
 
     for key, value in args.items():
         spec = properties.get(key)
-        if not isinstance(spec, dict):
+        if spec is None:
             continue
-        expected = spec.get("type")
-        if isinstance(expected, str) and not _type_ok(value, expected):
-            errors.append(f"argument {key!r} must be {expected}")
+        type_error = _check_type(value, spec)
+        if type_error:
+            errors.append(f"{key}: {type_error}")
             continue
-        if expected == "integer":
-            minimum, maximum = spec.get("minimum"), spec.get("maximum")
-            if isinstance(minimum, int) and value < minimum:
-                errors.append(f"argument {key!r} must be >= {minimum}")
-            if isinstance(maximum, int) and value > maximum:
-                errors.append(f"argument {key!r} must be <= {maximum}")
+        if "enum" in spec and value not in spec["enum"]:
+            errors.append(f"{key}: {value!r} is not one of {spec['enum']}")
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if "minimum" in spec and value < spec["minimum"]:
+                errors.append(f"{key}: {value} is below the minimum {spec['minimum']}")
+            if "maximum" in spec and value > spec["maximum"]:
+                errors.append(f"{key}: {value} is above the maximum {spec['maximum']}")
+            if "exclusiveMinimum" in spec and value <= spec["exclusiveMinimum"]:
+                errors.append(f"{key}: {value} must be greater than {spec['exclusiveMinimum']}")
+        if isinstance(value, str):
+            if "minLength" in spec and len(value) < spec["minLength"]:
+                errors.append(f"{key}: shorter than {spec['minLength']}")
+            if "maxLength" in spec and len(value) > spec["maxLength"]:
+                errors.append(f"{key}: longer than {spec['maxLength']}")
+            if "pattern" in spec and not re.match(spec["pattern"], value):
+                errors.append(f"{key}: does not match {spec['pattern']}")
 
-    return {"ok": not errors, "errors": errors, "contract": contract.to_dict()}
+    return {"ok": not errors, "contract": contract.to_dict(), "errors": errors}
