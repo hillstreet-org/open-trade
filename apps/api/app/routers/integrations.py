@@ -28,6 +28,12 @@ Composio is the "connect an app the way other AI apps do it" path: providers and
 OAuth are managed inside Composio, and Open Trade imports the connected accounts
 as connectors. ``/composio/sync`` is what imports them.
 
+Composio is **not** a generic OAuth provider here. Its v1 ``/auth/authorize``
+endpoint is retired (HTTP 410 "upgrade to v3 APIs"), and v3 has no drop-in
+equivalent: the handshake is a Composio-hosted connect link minted by
+``POST /api/v3/connected_accounts/link``. ``/composio/connect`` does that, so
+Composio never goes through the generic OAuth branch.
+
 Route order matters here. ``/composio/sync`` is registered **before**
 ``/{integration_id}/sync``; the other way round the literal path is swallowed by
 the parameterised one and every sync answers 422.
@@ -80,12 +86,13 @@ CATALOG = [
 #: Where each OAuth provider sends the user, and where it sends them back.
 #: Kept here rather than in the database: these are properties of the provider,
 #: not of a user's connection.
+#:
+#: Composio is deliberately absent. Its v1 ``/auth/authorize`` endpoint is
+#: retired (HTTP 410 "upgrade to v3 APIs"), and v3 has no drop-in equivalent:
+#: the handshake is a Composio-hosted connect link minted by
+#: ``POST /api/v3/connected_accounts/link``. ``/composio/connect`` below does
+#: that, so Composio never goes through the generic OAuth branch.
 OAUTH_PROVIDERS: dict[str, dict[str, str]] = {
-    "composio": {
-        "authorize_url": "https://backend.composio.dev/api/v1/auth/authorize",
-        "token_url": "https://backend.composio.dev/api/v1/auth/token",
-        "scope": "tools:read tools:execute",
-    },
     "open_connect": {
         "authorize_url": "https://connect.open-trade.dev/oauth/authorize",
         "token_url": "https://connect.open-trade.dev/oauth/token",
@@ -96,7 +103,7 @@ OAUTH_PROVIDERS: dict[str, dict[str, str]] = {
 
 def _configured(provider: str) -> bool:
     if provider == "composio":
-        return bool(settings.composio_api_key)
+        return bool(settings.composio_api_key or settings.composio_org_api_key)
     if provider == "open_connect":
         return bool(settings.open_connect_client_id and settings.open_connect_client_secret)
     return True
@@ -113,14 +120,20 @@ def _redirect_uri(request: Request, provider: str) -> str:
 
 
 def _authorize_url(request: Request, provider: str, state: str) -> str:
-    spec = OAUTH_PROVIDERS[provider]
-    params = {
-        "client_id": (
-            settings.composio_api_key
-            if provider == "composio"
-            else settings.open_connect_client_id
+    spec = OAUTH_PROVIDERS.get(provider)
+    if spec is None:
+        # Composio used to live here. Its v1 authorize URL is retired, so a
+        # caller that still asks for it gets a clear error rather than a
+        # KeyError traceback.
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"{provider} does not use the generic OAuth flow. "
+                "Use POST /integrations/composio/connect for a v3 connect link."
+            ),
         )
-        or "",
+    params = {
+        "client_id": settings.open_connect_client_id or "",
         "redirect_uri": _redirect_uri(request, provider),
         "response_type": "code",
         "scope": spec["scope"],
@@ -195,6 +208,60 @@ async def composio_connected(
             for a in apps
         ]
     }
+
+
+@router.get("/composio/health")
+async def composio_health(
+    user=Depends(require_permission("integrations:read")),
+) -> dict:
+    """Prove the Composio connection works, rather than assume it.
+
+    Calls Composio v3 for real and reports the API version spoken plus the
+    toolkit count. A bad key answers 502 with the HTTP status, never a green
+    tick over a dead credential.
+    """
+    try:
+        return await composio.health()
+    except composio.ComposioNotConfigured as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except composio.ComposioError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/composio/connect")
+async def composio_connect(
+    request: Request,
+    toolkit_slug: str = Query(min_length=1, max_length=64),
+    user=Depends(require_permission("integrations:write")),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Start a Composio-hosted connect flow for one toolkit.
+
+    Replaces the retired v1 ``/auth/authorize``. Composio mints a link token and
+    returns a ``redirect_url``; the OAuth exchange happens on Composio's side,
+    so Open Trade still never sees the provider token. The connected account id
+    is recorded as the connector's ``connection_ref`` once it appears in
+    ``/composio/sync``.
+    """
+    try:
+        link = await composio.create_connect_link(toolkit_slug, user.id)
+    except composio.ComposioNotConfigured as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except composio.ComposioError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    record_audit(
+        db,
+        action="integration.composio_connect",
+        user_id=user.id,
+        actor=user.email,
+        resource_type="integration",
+        resource_id=None,
+        ip_address=client_ip(request),
+        detail={"toolkit_slug": toolkit_slug},
+    )
+    db.flush()
+    return {"toolkit_slug": toolkit_slug, **link}
 
 
 @router.post("/composio/sync")
@@ -284,6 +351,15 @@ def connect(
         row.connection_ref = "public-no-auth"
         row.last_error = None
         row.last_sync_at = datetime.now(timezone.utc)
+    elif provider == "composio":
+        # Composio is not a plain OAuth provider any more: v1's authorize URL
+        # is retired. Register the connector and let the caller mint a v3
+        # connect link through /composio/connect, which is where the real
+        # handshake starts.
+        row.status = "pending_oauth"
+        row.enabled = False
+        row.connection_ref = None
+        row.last_error = None
     elif not _configured(provider):
         # Be explicit: do not claim a connection that does not exist.
         row.status = "not_configured"
@@ -313,13 +389,13 @@ def connect(
     db.flush()
 
     out = IntegrationOut.model_validate(row)
-    if row.status == "pending_oauth":
+    if row.status == "pending_oauth" and provider in OAUTH_PROVIDERS:
         out.authorize_url = _authorize_url(request, provider, row.connection_ref or "")
     return out
 
 
 @router.get("/{provider}/authorize")
-def authorize(
+async def authorize(
     provider: str,
     request: Request,
     user=Depends(require_permission("integrations:write")),
@@ -328,7 +404,20 @@ def authorize(
     """Re-issue the provider's authorize URL for a connector already registered.
 
     Lets a user who closed the tab resume the handshake without starting over.
+    Composio is answered with a fresh v3 connect link instead of a v1 URL.
     """
+    if provider == "composio":
+        if not _configured("composio"):
+            raise HTTPException(
+                status_code=409,
+                detail="composio credentials are not configured on this server",
+            )
+        try:
+            link = await composio.create_connect_link("gmail", user.id)
+        except composio.ComposioError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {"provider": "composio", "authorize_url": link["redirect_url"], **link}
+
     if provider not in OAUTH_PROVIDERS:
         raise HTTPException(status_code=404, detail=f"{provider} does not use OAuth")
     row = _get_row(db, user.id, provider)
@@ -485,9 +574,9 @@ async def reconnect(
       Composio for the account's current state. If it is live again the row is
       marked connected; if not, the row is left in ``error`` with Composio's
       reason and the user is told to re-authorise in Composio.
-    * **OAuth provider** (``open_connect`` / ``composio`` itself): issue a fresh
-      ``authorize_url`` and put the row back to ``pending_oauth`` so the
-      three-step handshake can be run again.
+    * **OAuth provider** (``open_connect``): issue a fresh ``authorize_url`` and
+      put the row back to ``pending_oauth`` so the three-step handshake can be
+      run again.
 
     Nothing here rotates or deletes a credential - it only re-runs a handshake
     the user drives.
