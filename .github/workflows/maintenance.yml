@@ -69,6 +69,11 @@ jobs:
         env:
           OPEN_TRADE_DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
+          # A pipeline reports the exit status of its LAST command, so `| tee`
+          # alone discards a failing `alembic` and this check could never fail.
+          # pipefail makes each pipeline report alembic's status; the explicit
+          # rc is still needed because the step's last command is an `echo`.
+          set -o pipefail
           echo "### Migration state" >> "$GITHUB_STEP_SUMMARY"
           if [ -z "$OPEN_TRADE_DATABASE_URL" ]; then
             echo "::warning::DATABASE_URL secret is not configured; skipping the migration check."
@@ -76,14 +81,20 @@ jobs:
             exit 0
           fi
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          alembic current 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
-          alembic heads 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          rc=0
+          alembic current 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || rc=1
+          alembic heads 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || rc=1
           echo '```' >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
 
       - name: Connectivity and size
         env:
           OPEN_TRADE_DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
+          # Same masking as the migration step: without pipefail the python
+          # heredoc's non-zero exit is replaced by tee's 0. Here the heredoc is
+          # the step's last command, so pipefail alone is enough.
+          set -o pipefail
           if [ -z "$OPEN_TRADE_DATABASE_URL" ]; then
             echo "_Skipped: DATABASE_URL is not configured._" >> "$GITHUB_STEP_SUMMARY"
             exit 0
