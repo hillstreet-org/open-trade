@@ -118,12 +118,31 @@ jobs:
             echo "_Skipped: Supabase credentials are not configured._" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          RESPONSE=$(curl -sS -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
-            "https://api.supabase.com/v1/projects/$SUPABASE_PROJECT_REF/database/backups")
+          # -f so an HTTP error (401/403/404) fails the step instead of being
+          # parsed as a payload. Without it a rejected request produced a JSON
+          # error body that the count below silently accepted.
+          RESPONSE=$(curl -fsS -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+            "https://api.supabase.com/v1/projects/$SUPABASE_PROJECT_REF/database/backups") || {
+            echo "::error::Could not read the Supabase backups API for project $SUPABASE_PROJECT_REF."
+            exit 1
+          }
           echo '```json' >> "$GITHUB_STEP_SUMMARY"
           echo "$RESPONSE" | head -c 2000 >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          COUNT=$(echo "$RESPONSE" | jq 'length' 2>/dev/null || echo 0)
+          # The endpoint returns an OBJECT ({"backups": [...], "pitr_enabled": ...}),
+          # not a bare array. `jq 'length'` on an object counts its keys, so the
+          # old check read 5 for a project with zero backups and the "no backups"
+          # warning could never fire. Count the backups array explicitly, and
+          # treat any other shape as an error rather than as "0 backups".
+          COUNT=$(printf '%s' "$RESPONSE" | jq -er \
+            'if type == "object" and has("backups") then (.backups | length)
+             elif type == "array" then length
+             else error("unexpected payload") end' 2>/dev/null) || COUNT=""
+          if [ -z "$COUNT" ]; then
+            echo "::error::Unexpected response from the Supabase backups API; cannot determine the backup count."
+            exit 1
+          fi
+          echo "Backups reported: $COUNT" >> "$GITHUB_STEP_SUMMARY"
           if [ "$COUNT" -eq 0 ]; then
             echo "::warning::No backups reported for the project. Verify the backup schedule."
           fi
