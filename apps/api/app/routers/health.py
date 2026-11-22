@@ -28,8 +28,12 @@ def health(db: Session = Depends(get_db)) -> HealthOut:
     db_ok = True
     db_detail: dict = {"engine": "sqlite" if settings.is_sqlite else "postgresql"}
     try:
+        started = time.perf_counter()
         db.execute(text("SELECT 1"))
-        db_detail["latency_ms"] = 0
+        # Report the round-trip we actually measured. A hardcoded 0 made the
+        # probe look perfect even when the database was slow, which is exactly
+        # the case an operator opens this endpoint to diagnose.
+        db_detail["latency_ms"] = round((time.perf_counter() - started) * 1000, 2)
     except Exception as exc:  # noqa: BLE001
         db_ok = False
         db_detail["error"] = str(exc)[:200]
