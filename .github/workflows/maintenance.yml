@@ -113,7 +113,7 @@ jobs:
           SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
         run: |
           echo "### Backup verification" >> "$GITHUB_STEP_SUMMARY"
-          if [ -z "$SUPABASE_ACCESS_TOKEN" ] || [ -z "$SUPABASE_PROJECT_REF" ]; then
+          if [ -z "$SUPABASH_ACCESS_TOKEN" ] || [ -z "$SUPABASE_PROJECT_REF" ]; then
             echo "::warning::SUPABASE_ACCESS_TOKEN or SUPABASE_PROJECT_REF is not configured; skipping."
             echo "_Skipped: Supabase credentials are not configured._" >> "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -129,7 +129,7 @@ jobs:
           fi
 
   config-drift:
-    name: Configuration drift
+    name: Configuration Drift
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -140,6 +140,12 @@ jobs:
           # service and is the variable the deploy workflow already uses.
           API_URL: ${{ vars.PRODUCTION_API_URL || vars.PUBLIC_API_URL }}
         run: |
+          # The drift assertion below runs as `python ... | tee`, and a pipeline
+          # reports the exit status of its LAST command. Without pipefail a
+          # `raise SystemExit("DRIFT: ...")` is swallowed by tee, so the step
+          # exits 0 and the gate can never fail. pipefail makes the step fail
+          # when the assertion fails.
+          set -o pipefail
           echo "### Configuration drift" >> "$GITHUB_STEP_SUMMARY"
           if [ -z "${API_URL:-}" ]; then
             echo "::warning::Neither PRODUCTION_API_URL nor PUBLIC_API_URL is set; the drift check cannot run."
@@ -181,9 +187,13 @@ jobs:
             await github.rest.issues.create({
               owner: context.repo.owner,
               repo: context.repo.repo,
-              title: '[maintenance] Configuration drift detected',
+              title: '[maintenance] Scheduled config check failed',
               body: [
-                'The scheduled maintenance run detected configuration drift.',
+                'The scheduled maintenance run failed its configuration check.',
+                '',
+                'This is either real configuration drift (the service is not',
+                'reporting `trading_mode=paper`) or the health endpoint could not',
+                'be reached. Check the run log to tell which.',
                 '',
                 `Run: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
                 '',
