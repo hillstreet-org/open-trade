@@ -110,8 +110,40 @@ def test_health_endpoint_contract(client, state_dir):
     assert "database" in body and "market_data" in body
     assert body["trading_mode"] == "paper"
     # The probe must report a measured round-trip, not a hardcoded 0.
-    assert isinstance(body["database"]["latency_ms"], (int, float))
-    assert body["database"]["latency_ms"] >= 0
+    # A range check alone cannot tell a measurement from a constant, because 0
+    # is itself a valid latency. The old hardcoded `latency_ms = 0` was an
+    # int; the measured value comes from `round(..., 2)`, which is always a
+    # float. Requiring a float is what makes this assertion able to fail.
+    latency = body["database"]["latency_ms"]
+    assert isinstance(latency, float), f"latency_ms must be a measured float, got {latency!r}"
+    assert latency >= 0
+
+
+def test_health_latency_is_measured_not_hardcoded(client, state_dir, monkeypatch):
+    """Drive the clock and require the probe to report exactly that delta.
+
+    This is the assertion that actually pins the fix: a hardcoded value cannot
+    follow a clock we control, so it fails here while a real measurement
+    passes. The stub replaces only the ``time`` reference inside the health
+    module, so nothing else in the request path is affected.
+    """
+    import app.routers.health as health_mod
+
+    class _Clock:
+        def __init__(self) -> None:
+            self._t = 100.0
+
+        def perf_counter(self) -> float:
+            self._t += 0.25
+            return self._t
+
+        def monotonic(self) -> float:
+            return 0.0
+
+    monkeypatch.setattr(health_mod, "time", _Clock())
+    body = client.get("/api/v1/health").json()
+    # Two perf_counter() calls, 0.25 s apart -> 250.0 ms.
+    assert body["database"]["latency_ms"] == 250.0
 
 
 def test_liveness_and_readiness(client, state_dir):
