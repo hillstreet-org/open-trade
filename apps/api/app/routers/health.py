@@ -69,6 +69,10 @@ def health(db: Session = Depends(get_db)) -> HealthOut:
         scheduler={"enabled": settings.scheduler_enabled, "tick_seconds": settings.scheduler_tick_seconds},
         agent_queue=counts,
         uptime_seconds=round(time.monotonic() - _STARTED_AT, 2),
+        # Stated from configuration, not left to the schema default: the
+        # config-drift gate in maintenance.yml asserts this value, and a
+        # default would make that assertion unfalsifiable.
+        trading_mode=settings.trading_mode,
     )
 
 
