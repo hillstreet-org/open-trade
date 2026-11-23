@@ -10,7 +10,17 @@ name: PR Validation
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
-    branches: [main, develop]
+    # No `branches:` filter on pull_request, deliberately - same reason as ci.yml.
+    #
+    # On a `pull_request` event `branches:` filters the BASE branch, not the
+    # head. With `branches: [main, develop]` a pull request whose base is
+    # another feature branch - a stacked PR - triggered no PR Validation at
+    # all: no ruff, no pytest, no risk assessment, no review summary. ci.yml
+    # already dropped this filter for exactly that reason (PR #98); this file
+    # kept it, so a stacked PR got the CI gate but not the validation gate.
+    #
+    # Widening the trigger must not widen where `automerge` can merge, so the
+    # automerge job below now also requires base == main.
 
 concurrency:
   group: pr-${{ github.event.pull_request.number }}
@@ -156,6 +166,7 @@ jobs:
     name: Auto-merge (verified)
     needs: validate
     if: >
+      github.event.pull_request.base.ref == 'main' &&
       needs.validate.outputs.risk == 'low' &&
       contains(github.event.pull_request.labels.*.name, 'automerge-approved') &&
       github.event.pull_request.draft == false
