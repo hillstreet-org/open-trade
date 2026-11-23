@@ -162,22 +162,68 @@ jobs:
             exit 1
           }
           cat health.json
-          python - <<'PY' 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          # The assertion is run WITHOUT a pipeline. `python ... | tee` reports
+          # tee's exit status, so a failing assertion exited 0 and this gate
+          # could never fail. Writing to a file and exiting with the checker's
+          # own status is correct whether or not `pipefail` is set, so this does
+          # not depend on that separate fix.
+          set +e
+          python - <<'PY' > drift.txt 2>&1
           import json
           d = json.load(open("health.json"))
           print("| Field | Value |")
           print("| --- | --- |")
           for k in ("status", "environment", "version", "trading_mode"):
               print(f"| {k} | {d.get(k, 'n/a')} |")
+          db = d.get("database") or {}
+          print(f"| database.ok | {db.get('ok', 'n/a')} |")
+          problems = []
           if d.get("trading_mode") != "paper":
-              raise SystemExit("DRIFT: production is not reporting trading_mode=paper")
+              problems.append("production is not reporting trading_mode=paper")
+          # `status` is "ok" only when the database probe succeeded; a service
+          # that cannot reach its database is degraded and must not pass. The
+          # gate previously printed `status` but never asserted it, so a
+          # degraded production service reported green.
+          if d.get("status") != "ok":
+              problems.append(f"production status is {d.get('status')!r}, not 'ok'")
+          if db.get("ok") is not True:
+              problems.append("production database probe failed")
+          if problems:
+              raise SystemExit("DRIFT: " + "; ".join(problems))
           PY
+          rc=$?
+          set -e
+          cat drift.txt
+          cat drift.txt >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
 
       - name: Open an issue if drift was detected
         if: failure()
         uses: actions/github-script@v9
         with:
           script: |
+            // issues.create returns 422 if any name in `labels` does not exist,
+            // which would make the alert step fail exactly when it is needed.
+            // Ensure both labels exist first; a 404 means "create it", any
+            // other error is surfaced rather than swallowed.
+            for (const name of ['maintenance', 'drift']) {
+              try {
+                await github.rest.issues.getLabel({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  name,
+                });
+              } catch (err) {
+                if (err.status !== 404) throw err;
+                await github.rest.issues.createLabel({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  name,
+                  color: name === 'drift' ? 'd73a4a' : '0e8a16',
+                });
+                core.info(`Created missing label "${name}".`);
+              }
+            }
             await github.rest.issues.create({
               owner: context.repo.owner,
               repo: context.repo.repo,
