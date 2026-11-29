@@ -6,6 +6,7 @@ import time
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Query
+from fastapi.responses import JSONResponse
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
@@ -112,12 +113,20 @@ def storage_health() -> dict:
 
 
 @router.get("/health/ready")
-def readiness(db: Session = Depends(get_db)) -> dict:
+def readiness(db: Session = Depends(get_db)) -> JSONResponse:
+    """Readiness probe.
+
+    A readiness probe is consumed by its **status code**: Railway, Kubernetes
+    and load balancers all treat any 2xx as "ready" and keep routing traffic to
+    the instance. Returning ``200`` with ``{"status": "not_ready"}`` therefore
+    told every such probe that a database-less instance was ready. Signal
+    not-ready with ``503`` so the probe can actually act on it.
+    """
     try:
         db.execute(text("SELECT 1"))
-        return {"status": "ready"}
+        return JSONResponse(status_code=200, content={"status": "ready"})
     except Exception:  # noqa: BLE001
-        return {"status": "not_ready"}
+        return JSONResponse(status_code=503, content={"status": "not_ready"})
 
 
 @router.get("/audit", response_model=list[AuditOut])
