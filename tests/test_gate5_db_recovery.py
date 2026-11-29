@@ -152,7 +152,10 @@ def test_readiness_reports_not_ready_when_db_down(monkeypatch):
             raise OperationalError("SELECT 1", {}, Exception("db down"))
 
     out = health_mod.readiness(db=DeadSession())
-    assert out["status"] == "not_ready"
+    # A readiness probe is consumed by its status code, so not-ready must be a
+    # non-2xx response, not a 200 carrying {"status": "not_ready"}.
+    assert out.status_code == 503
+    assert json.loads(out.body)["status"] == "not_ready"
 
 
 # ---------------------------------------------------------------------------
