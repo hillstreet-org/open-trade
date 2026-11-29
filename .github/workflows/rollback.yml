@@ -147,7 +147,7 @@ jobs:
           RAILWAY_ENVIRONMENT_ID: ${{ vars.RAILWAY_ENVIRONMENT_ID }}
           SVC_API: ${{ vars.RAILWAY_SERVICE_API_ID }}
           SVC_WORKER: ${{ vars.RAILWAY_SERVICE_WORKER_ID }}
-          SVC_WEB: ${{ vars.RAILWAY_SERVICE_WEB_ID }}
+          SVC_WEB: ${{ vars.RAILWAY_SERVICE_WEB }}
           TARGET_TAG: ${{ needs.investigate.outputs.target }}
         run: |
           if [ -z "$RAILWAY_TOKEN" ]; then
@@ -221,6 +221,26 @@ jobs:
             const target = '${{ needs.investigate.outputs.target }}';
             const failed = '${{ needs.detect.outputs.failed_run }}';
             const ok = '${{ needs.rollback.result }}' === 'success';
+
+            // issues.create returns 422 when a label does not exist, which
+            // would make this alert fail exactly when it is needed - on a
+            // failed deployment. Ensure both labels exist first. Same fix as
+            // incident.yml (PR #106) and maintenance.yml (PR #110); this is
+            // the one remaining unguarded issues.create in the repo.
+            for (const name of ['incident', 'deployment']) {
+              try {
+                await github.rest.issues.getLabel({
+                  owner: context.repo.owner, repo: context.repo.repo, name,
+                });
+              } catch (e) {
+                if (e.status !== 404) throw e;
+                await github.rest.issues.createLabel({
+                  owner: context.repo.owner, repo: context.repo.repo, name,
+                  color: name === 'incident' ? 'd73a4a' : '0e8a16',
+                });
+              }
+            }
+
             const body = [
               `## Deployment failure — ${env}`,
               '',
