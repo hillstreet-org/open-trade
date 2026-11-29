@@ -128,10 +128,16 @@ async def create_order(
     ref = D(payload.limit_price) if payload.order_type == "limit" and payload.limit_price else price
     notional = q2(D(payload.quantity) * ref)
     open_positions = sum(1 for p in engine.portfolio.positions.values() if p.is_open)
+    # The side and the position being traded are what let the gate tell a
+    # risk-reducing sell from a risk-increasing buy. Without them a sell that
+    # closed a position was refused for being "too large".
+    held = engine.portfolio.position(payload.symbol)
     check = RiskEngine.from_params(params).pre_trade_check(
         equity=engine.snapshot({payload.symbol: price}).equity,
         order_notional=notional,
         open_positions=open_positions,
+        side=payload.side,
+        current_position_notional=q2(held.quantity * ref),
     )
     if not check.passed:
         record_audit(
