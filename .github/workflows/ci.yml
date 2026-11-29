@@ -294,10 +294,23 @@ jobs:
             fi
             code=$(curl -s -o /tmp/health.json -w '%{http_code}' \
               http://localhost:8000/api/v1/health || echo 000)
+            # HTTP 200 is NOT the health gate. `/health` answers 200 with
+            # `status: "degraded"` whenever the database probe fails
+            # (health.py: `overall = "ok" if db_ok else "degraded"`), so a
+            # container that boots but cannot reach its database used to pass
+            # this smoke test. Gate on the payload, not the status code.
             if [ "$code" = "200" ]; then
-              echo "Health returned 200 after ${i}s:"
-              cat /tmp/health.json
-              exit 0
+              status=$(jq -r '.status // "missing"' /tmp/health.json 2>/dev/null || echo unparsable)
+              db_ok=$(jq -r '.database.ok // false' /tmp/health.json 2>/dev/null || echo false)
+              if [ "$status" = "ok" ] && [ "$db_ok" = "true" ]; then
+                echo "Health returned 200 with status=ok, database.ok=true after ${i}s:"
+                cat /tmp/health.json
+                exit 0
+              fi
+              echo "::error::Health returned 200 but status=${status}, database.ok=${db_ok}."
+              cat /tmp/health.json || true
+              docker logs --tail 200 smoke || true
+              exit 1
             fi
             sleep 1
           done
