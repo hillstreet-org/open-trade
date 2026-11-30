@@ -262,6 +262,19 @@ async def reset_account(
     engine = trading_svc.load_engine(account)
     engine.reset(D(account.initial_capital))
     engine.persist()
+    # A reset starts the account over, so the persisted history of the old run
+    # must go with it. Deleting only the positions left the previous run's
+    # orders, fills and ledger lines behind: the ledger is append-only and
+    # ``persist_ledger`` skips any entry whose ``seq`` is not above the highest
+    # one already stored, so the fresh opening deposit was silently dropped and
+    # the account kept reporting the old run's cash movements. Fills and orders
+    # are removed first because ``fills.order_id`` references ``orders.id``.
+    for row in db.scalars(select(FillRow).where(FillRow.account_id == account.id)):
+        db.delete(row)
+    for row in db.scalars(select(OrderRow).where(OrderRow.account_id == account.id)):
+        db.delete(row)
+    for row in db.scalars(select(LedgerRow).where(LedgerRow.account_id == account.id)):
+        db.delete(row)
     for row in db.scalars(select(PositionRow).where(PositionRow.account_id == account.id)):
         db.delete(row)
     db.flush()
