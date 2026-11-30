@@ -65,17 +65,26 @@ def totp_at(secret_b32: str, at: datetime | None = None) -> str:
 
 def verify_totp(secret_b32: str, code: str, at: datetime | None = None) -> bool:
     """Constant-time check of ``code`` against the accepted time window."""
+    return _match_totp_step(secret_b32, code, at) is not None
+
+
+def _match_totp_step(secret_b32: str, code: str, at: datetime | None = None) -> int | None:
+    """The time-step ``code`` matches, or ``None``.
+
+    Returns the counter rather than a bool so the caller can record which step
+    was consumed and refuse a replay of the same code.
+    """
     candidate = (code or "").strip().replace(" ", "")
     if not candidate.isdigit() or len(candidate) != settings.totp_digits:
-        return False
+        return None
     moment = at or datetime.now(timezone.utc)
     counter = int(moment.timestamp()) // settings.totp_interval_seconds
     window = max(0, settings.totp_valid_window)
     for offset in range(-window, window + 1):
         expected = _hotp(secret_b32, counter + offset, settings.totp_digits)
         if hmac.compare_digest(expected, candidate):
-            return True
-    return False
+            return counter + offset
+    return None
 
 
 def totp_step(at: datetime | None = None) -> int:
@@ -113,6 +122,8 @@ def begin_enrollment(db: Session, user: User) -> tuple[str, str]:
     user.totp_secret_ref = ref
     user.totp_secret_ciphertext = encrypt_secret(secret)
     user.totp_enrolled_at = None
+    # A fresh secret invalidates any step recorded against the old one.
+    user.totp_last_step = None
     db.flush()
     return secret, provisioning_uri(secret, user.email)
 
@@ -165,9 +176,11 @@ def verify_second_factor(db: Session, user: User, code: str) -> tuple[bool, str]
     """Accept either a TOTP code or an unused recovery code.
 
     Returns ``(ok, method)`` where method is ``totp``, ``recovery`` or ``none``.
-    A recovery code is consumed on success; a TOTP code is not stored, so replay
-    within the same step is prevented by the caller's short-lived challenge
-    token rather than by a table write.
+    A recovery code is consumed on success. A TOTP code is single-use too: the
+    time-step it matched is recorded on the user, and any code whose step is not
+    strictly newer than the last accepted one is refused. That is what stops a
+    sniffed code from being replayed for the rest of its 30-second window (and,
+    with the +/-1 window, for the neighbouring steps as well).
     """
     candidate = (code or "").strip()
     if not candidate:
@@ -178,8 +191,17 @@ def verify_second_factor(db: Session, user: User, code: str) -> tuple[bool, str]
             secret = decrypt_secret(user.totp_secret_ciphertext)
         except Exception:  # noqa: BLE001 - a broken secret must not 500 the login
             secret = ""
-        if secret and verify_totp(secret, candidate):
-            return True, "totp"
+        if secret:
+            step = _match_totp_step(secret, candidate)
+            if step is not None:
+                last = user.totp_last_step
+                if last is not None and step <= last:
+                    # This code (or an older one) was already used. Refuse it
+                    # rather than let a captured code be replayed.
+                    return False, "replay"
+                user.totp_last_step = step
+                db.flush()
+                return True, "totp"
 
     digest = _hash_recovery_code(candidate)
     row = db.scalar(
@@ -212,6 +234,7 @@ def disable_mfa(db: Session, user: User) -> None:
     user.totp_secret_ref = None
     user.totp_enrolled_at = None
     user.mfa_required = False
+    user.totp_last_step = None
     for row in db.scalars(select(UserRecoveryCode).where(UserRecoveryCode.user_id == user.id)):
         db.delete(row)
     db.flush()
