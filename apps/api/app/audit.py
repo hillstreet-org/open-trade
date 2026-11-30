@@ -124,42 +124,89 @@ def record_audit(
     return row
 
 
-def verify_chain(db: Session, *, limit: int = 10_000) -> dict[str, Any]:
-    """Walk the chain and report the first inconsistency."""
-    rows = list(db.scalars(select(AuditLog).order_by(AuditLog.seq.asc()).limit(limit)))
-    if not rows:
-        return {"valid": True, "checked": 0, "broken_at": None, "message": "empty chain"}
+def verify_chain(db: Session, *, page_size: int = 1_000) -> dict[str, Any]:
+    """Walk the **whole** chain and report the first inconsistency.
+
+    The scan is keyset-paginated on ``seq`` rather than capped with a single
+    ``LIMIT``. A cap made the control unable to fail: with more rows than the
+    cap, everything past it was never read, yet the function still returned
+    ``{"valid": True, "message": "chain intact"}``. A row edited or deleted
+    beyond the boundary was therefore invisible to ``GET /audit/verify``.
+
+    ``page_size`` only bounds how many rows are held in memory at once; it is
+    not a limit on how much of the chain is verified. If the scan ever stops
+    before the end of the table, the result is reported as invalid rather than
+    as an intact chain, so a truncated scan can never read as an all-clear.
+    """
+    if page_size < 1:
+        raise ValueError("page_size must be at least 1")
 
     expected_prev = GENESIS_HASH
-    for row in rows:
-        if row.prev_hash != expected_prev:
-            return {
-                "valid": False,
-                "checked": len(rows),
-                "broken_at": row.seq,
-                "message": f"prev_hash mismatch at seq {row.seq}",
-            }
-        payload = _payload_for(
-            seq=row.seq,
-            user_id=row.user_id,
-            actor=row.actor,
-            action=row.action,
-            resource_type=row.resource_type,
-            resource_id=row.resource_id,
-            outcome=row.outcome,
-            detail=row.detail,
-            created_at=row.created_at,
-        )
-        if _compute_hash(row.prev_hash, payload) != row.hash:
-            return {
-                "valid": False,
-                "checked": len(rows),
-                "broken_at": row.seq,
-                "message": f"hash mismatch at seq {row.seq} (row was modified)",
-            }
-        expected_prev = row.hash
+    checked = 0
+    last_seq = 0
 
-    return {"valid": True, "checked": len(rows), "broken_at": None, "message": "chain intact"}
+    while True:
+        rows = list(
+            db.scalars(
+                select(AuditLog)
+                .where(AuditLog.seq > last_seq)
+                .order_by(AuditLog.seq.asc())
+                .limit(page_size)
+            )
+        )
+        if not rows:
+            break
+
+        for row in rows:
+            if row.prev_hash != expected_prev:
+                return {
+                    "valid": False,
+                    "checked": checked + 1,
+                    "broken_at": row.seq,
+                    "message": f"prev_hash mismatch at seq {row.seq}",
+                }
+            payload = _payload_for(
+                seq=row.seq,
+                user_id=row.user_id,
+                actor=row.actor,
+                action=row.action,
+                resource_type=row.resource_type,
+                resource_id=row.resource_id,
+                outcome=row.outcome,
+                detail=row.detail,
+                created_at=row.created_at,
+            )
+            if _compute_hash(row.prev_hash, payload) != row.hash:
+                return {
+                    "valid": False,
+                    "checked": checked + 1,
+                    "broken_at": row.seq,
+                    "message": f"hash mismatch at seq {row.seq} (row was modified)",
+                }
+            expected_prev = row.hash
+            checked += 1
+
+        last_seq = rows[-1].seq
+
+    if checked == 0:
+        return {"valid": True, "checked": 0, "broken_at": None, "message": "empty chain"}
+
+    # The chain is only intact if the last row we verified is the last row in
+    # the table. Anything else means the scan stopped early, which must not be
+    # reported as a pass.
+    tail_seq = db.scalar(select(func.max(AuditLog.seq)))
+    if tail_seq is not None and tail_seq != last_seq:
+        return {
+            "valid": False,
+            "checked": checked,
+            "broken_at": last_seq + 1,
+            "message": (
+                f"scan stopped at seq {last_seq} but the chain continues to {tail_seq}; "
+                "the chain was not fully verified"
+            ),
+        }
+
+    return {"valid": True, "checked": checked, "broken_at": None, "message": "chain intact"}
 
 
 def audit_count(db: Session) -> int:
