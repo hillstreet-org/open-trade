@@ -166,6 +166,31 @@ async def test_offline_candles_are_labelled():
     assert all(c.source == "offline-reference" for c in candles)
 
 
+@pytest.mark.asyncio
+async def test_larger_request_refetches_instead_of_truncating_cache():
+    """A small read must not truncate a later, larger request.
+
+    The candle cache is a process-wide singleton, so a dashboard read of 200
+    bars warms it. A subsequent 1000-bar backtest must trigger a refetch and
+    receive 1000 bars, not the 200 already cached.
+    """
+    svc = MarketDataService(MarketConfig(symbols=("BTCUSDT",)))
+    fetch_limits: list[int] = []
+
+    async def _fake_klines(symbol, interval, limit=500, **kwargs):
+        fetch_limits.append(limit)
+        return _candles(min(limit, 1000))
+
+    svc.rest.klines = _fake_klines
+
+    warm = await svc.get_candles("BTCUSDT", "1h", limit=200)
+    assert len(warm) == 200
+
+    big = await svc.get_candles("BTCUSDT", "1h", limit=1000)
+    assert len(big) == 1000, "larger request must refetch, not serve the 200-bar cache"
+    assert fetch_limits == [200, 1000]
+
+
 # ---------------------------------------------------------------------------
 # duplicate market events
 # ---------------------------------------------------------------------------
