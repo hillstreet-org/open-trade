@@ -80,6 +80,15 @@ jobs:
             # Git tags are the wrong source: this repo carries only v1.0.4, so
             # `git describe` either fails or yields a tag that was never
             # published — which is exactly how this job failed before.
+            #
+            # Docker Hub returns `ordering=last_updated` NEWEST FIRST, so
+            # results[0] is the tag that is deployed right now. Two cases:
+            #   * workflow_run failure - skip the failed commit's tag.
+            #   * workflow_dispatch with a blank target_version - there is no
+            #     failed SHA, so "previous known-good" means the tag BEFORE the
+            #     newest one. Without this the manual path re-deployed the
+            #     current (broken) image and then reported a successful
+            #     rollback, because the health probe passed on the same build.
             FAILED_SHA="${{ github.event.workflow_run.head_sha }}"
             SHORT="${FAILED_SHA:0:7}"
             TARGET=$(curl -fsS \
@@ -90,7 +99,14 @@ jobs:
           tags = [t['name'] for t in json.load(sys.stdin).get('results', [])]
           # Prefer the api tags (no -web/-worker suffix).
           api = [t for t in tags if not t.endswith('-web') and not t.endswith('-worker')]
-          good = [t for t in api if not short or short not in t]
+          if short:
+              # A failed commit is known: roll back to the newest tag that is
+              # not that commit.
+              good = [t for t in api if short not in t]
+          else:
+              # Manual rollback with no target given: the newest tag is what is
+              # deployed now, so the previous known-good is the one after it.
+              good = api[1:]
           print(good[0] if good else '')
           ")
             if [ -z "$TARGET" ]; then
