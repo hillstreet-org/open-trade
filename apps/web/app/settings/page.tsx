@@ -253,9 +253,9 @@ export default function SettingsPage() {
                       ["Version", health.version],
                       ["Environment", health.environment],
                       ["Uptime", `${Math.round(health.uptime_seconds / 60)} min`],
-                      ["Database", String(health.database.status ?? "—")],
+                      ["Database", health.database.ok ? "ok" : "down"],
                       ["Market feed", String(health.market_data.level ?? "—")],
-                      ["Scheduler", health.scheduler.running ? "running" : "stopped"],
+                      ["Scheduler", health.scheduler.enabled ? "enabled" : "disabled"],
                       ["Agent queue", `${health.agent_queue.queued ?? 0} queued`],
                     ].map(([k, v]) => (
                       <div

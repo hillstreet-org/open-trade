@@ -369,12 +369,13 @@ export interface Health {
   status: string;
   version: string;
   environment: string;
-  database: Record<string, unknown>;
+  database: { ok: boolean; engine?: string; latency_ms?: number; error?: string };
   market_data: Record<string, unknown>;
-  scheduler: Record<string, unknown>;
+  fx: Record<string, unknown>;
+  scheduler: { enabled: boolean; tick_seconds: number };
   agent_queue: Record<string, number>;
   uptime_seconds: number;
-  simulated: boolean;
+  trading_mode: string;
 }
 
 // -- AI providers -----------------------------------------------------------
