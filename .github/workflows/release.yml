@@ -123,30 +123,50 @@ jobs:
       - name: Wait for the release image to be live
         env:
           API_URL: ${{ vars.PUBLIC_API_URL }}
+          RELEASED_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           if [ -z "$API_URL" ]; then
             echo "::error::PUBLIC_API_URL is not set; cannot verify the release."
             exit 1
           fi
+          if [ -z "$RELEASED_SHA" ]; then
+            echo "::error::No commit SHA to verify the release against."
+            exit 1
+          fi
           API="${API_URL%/}"
           case "$API" in */api/v1) ;; *) API="$API/api/v1";; esac
 
+          # This job exists to prove the image serving traffic is the one this
+          # run released. Health alone cannot show that: a stale deployment
+          # answers 200 with status "ok" too, so the old check passed whatever
+          # build happened to be live and could never fail on the one condition
+          # it is here to detect. /health reports the build's APP_VERSION (see
+          # apps/api/app/__init__.py), and every image built from a commit
+          # carries that commit's short SHA in its version, so requiring the
+          # short SHA to appear in the reported version ties the live build to
+          # this commit.
           for i in $(seq 1 20); do
             if curl -fsS "${API}/health" -o health.json 2>/dev/null; then
               cat health.json
-              python3 -c "
-          import json, sys
+              if python3 -c "
+          import json, os, sys
           d = json.load(open('health.json'))
-          ok = d.get('status') == 'ok' and (d.get('database') or {}).get('ok') is True
-          print('health ok:', ok)
-          sys.exit(0 if ok else 1)
-          " && { echo "Release is live and healthy."; exit 0; }
+          short = os.environ['RELEASED_SHA'][:7]
+          live_version = str(d.get('version') or '')
+          healthy = d.get('status') == 'ok' and (d.get('database') or {}).get('ok') is True
+          from_this_commit = short in live_version
+          print('health ok:', healthy, '| live version:', live_version, '| expected sha:', short, '| from this commit:', from_this_commit)
+          sys.exit(0 if (healthy and from_this_commit) else 1)
+          "; then
+                echo "Release from ${RELEASED_SHA} is live and healthy."
+                exit 0
+              fi
             fi
-            echo "waiting for release ($i/20)..."
+            echo "waiting for release from ${RELEASED_SHA} ($i/20)..."
             sleep 15
           done
-          echo "::error::The released image did not become healthy."
+          echo "::error::The released image did not become healthy and report a build from ${RELEASED_SHA}."
           exit 1
 
       - name: Record release
