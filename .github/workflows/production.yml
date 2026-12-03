@@ -69,34 +69,80 @@ jobs:
 
       - name: Verify required checks passed on the commit
         uses: actions/github-script@v9
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
         with:
           script: |
             // GitHub Actions reports through the Checks API, not the legacy
             // commit-status API. getCombinedStatusForRef returns zero statuses
             // for a commit whose only results are check runs, so the previous
             // gate passed silently without verifying anything.
-            const sha = context.sha;
+            //
+            // The commit to verify is the one the PROMOTED IMAGE was built
+            // from, not `context.sha`. On a `workflow_dispatch` event
+            // `context.sha` is the tip of the branch the workflow was
+            // dispatched on (main HEAD at dispatch time), which is unrelated
+            // to the image being promoted. Verifying "CI OK" there let a
+            // promotion of an older, never-CI-verified build pass because
+            // main's tip happened to be green. Resolve the commit from the
+            // version instead, and fail closed if it cannot be resolved.
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const version = (process.env.VERSION || '').trim();
+            if (!version) {
+              core.setFailed('No version resolved; refusing to promote.');
+              return;
+            }
+
+            let sha;
+            const m = /-sha\.([0-9a-f]{7,40})$/i.exec(version);
+            if (m) {
+              // Non-tag build: the image tag carries the short commit SHA.
+              const short = m[1];
+              try {
+                const { data } = await github.rest.repos.getCommit({ owner, repo, ref: short });
+                sha = data.sha;
+              } catch (e) {
+                core.setFailed(`Cannot resolve commit for short SHA ${short} (version ${version}): ${e.message}`);
+                return;
+              }
+            } else {
+              // Release build: the image was built from the git tag v<version>.
+              const tag = version.startsWith('v') ? version : `v${version}`;
+              try {
+                const { data: ref } = await github.rest.git.getRef({ owner, repo, ref: `tags/${tag}` });
+                if (ref.object.type === 'tag') {
+                  const { data: tagObj } = await github.rest.git.getTag({ owner, repo, tag_sha: ref.object.sha });
+                  sha = tagObj.object.sha;
+                } else {
+                  sha = ref.object.sha;
+                }
+              } catch (e) {
+                core.setFailed(`Cannot resolve tag ${tag} for version ${version}: ${e.message}`);
+                return;
+              }
+            }
+
+            core.info(`Promoting version ${version} built from commit ${sha}.`);
+
             // Octokit exposes this endpoint as checks.listForRef
             // (GET /repos/{owner}/{repo}/commits/{ref}/check-runs).
             // `listCheckRunsForRef` does not exist and threw a TypeError.
             const { data } = await github.rest.checks.listForRef({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              ref: sha,
-              per_page: 100,
+              owner, repo, ref: sha, per_page: 100,
             });
             const runs = data.check_runs || [];
             const required = runs.filter((r) => r.name === 'CI OK');
             if (required.length === 0) {
-              core.setFailed(`No "CI OK" check run found on ${sha}; refusing to promote an unverified commit.`);
+              core.setFailed(`No "CI OK" check run found on ${sha} (version ${version}); refusing to promote an unverified commit.`);
               return;
             }
             const failed = required.filter((r) => r.conclusion !== 'success');
             if (failed.length > 0) {
-              core.setFailed(`"CI OK" did not pass on ${sha}: ${failed.map((r) => r.conclusion).join(', ')}`);
+              core.setFailed(`"CI OK" did not pass on ${sha} (version ${version}): ${failed.map((r) => r.conclusion).join(', ')}`);
               return;
             }
-            console.log(`"CI OK" passed on ${sha}.`);
+            console.log(`"CI OK" passed on ${sha} (version ${version}).`);
 
   deploy-production:
     name: Deploy production
