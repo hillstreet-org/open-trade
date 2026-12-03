@@ -253,9 +253,15 @@ export default function SettingsPage() {
                       ["Version", health.version],
                       ["Environment", health.environment],
                       ["Uptime", `${Math.round(health.uptime_seconds / 60)} min`],
+<<<<<<< HEAD
                       ["Database", health.database.ok ? "ok" : "down"],
                       ["Market feed", String(health.market_data.level ?? "—")],
                       ["Scheduler", health.scheduler.enabled ? "enabled" : "disabled"],
+=======
+                      ["Database", String(health.database.status ?? "—")],
+                      ["Market feed", String(health.market_data.level ?? "—")],
+                      ["Scheduler", health.scheduler.running ? "running" : "stopped"],
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
                       ["Agent queue", `${health.agent_queue.queued ?? 0} queued`],
                     ].map(([k, v]) => (
                       <div

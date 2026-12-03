@@ -6,7 +6,10 @@ import time
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Query
+<<<<<<< HEAD
 from fastapi.responses import JSONResponse
+=======
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
@@ -29,12 +32,17 @@ def health(db: Session = Depends(get_db)) -> HealthOut:
     db_ok = True
     db_detail: dict = {"engine": "sqlite" if settings.is_sqlite else "postgresql"}
     try:
+<<<<<<< HEAD
         started = time.perf_counter()
         db.execute(text("SELECT 1"))
         # Report the round-trip we actually measured. A hardcoded 0 made the
         # probe look perfect even when the database was slow, which is exactly
         # the case an operator opens this endpoint to diagnose.
         db_detail["latency_ms"] = round((time.perf_counter() - started) * 1000, 2)
+=======
+        db.execute(text("SELECT 1"))
+        db_detail["latency_ms"] = 0
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
     except Exception as exc:  # noqa: BLE001
         db_ok = False
         db_detail["error"] = str(exc)[:200]
@@ -74,10 +82,13 @@ def health(db: Session = Depends(get_db)) -> HealthOut:
         scheduler={"enabled": settings.scheduler_enabled, "tick_seconds": settings.scheduler_tick_seconds},
         agent_queue=counts,
         uptime_seconds=round(time.monotonic() - _STARTED_AT, 2),
+<<<<<<< HEAD
         # Stated from configuration, not left to the schema default: the
         # config-drift gate in maintenance.yml asserts this value, and a
         # default would make that assertion unfalsifiable.
         trading_mode=settings.trading_mode,
+=======
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
     )
 
 
@@ -121,6 +132,7 @@ def storage_health() -> dict:
 
 
 @router.get("/health/ready")
+<<<<<<< HEAD
 def readiness(db: Session = Depends(get_db)) -> JSONResponse:
     """Readiness probe.
 
@@ -135,6 +147,14 @@ def readiness(db: Session = Depends(get_db)) -> JSONResponse:
         return JSONResponse(status_code=200, content={"status": "ready"})
     except Exception:  # noqa: BLE001
         return JSONResponse(status_code=503, content={"status": "not_ready"})
+=======
+def readiness(db: Session = Depends(get_db)) -> dict:
+    try:
+        db.execute(text("SELECT 1"))
+        return {"status": "ready"}
+    except Exception:  # noqa: BLE001
+        return {"status": "not_ready"}
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
 
 
 @router.get("/audit", response_model=list[AuditOut])

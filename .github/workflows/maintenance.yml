@@ -21,9 +21,15 @@ jobs:
     name: Dependency freshness
     runs-on: ubuntu-latest
     steps:
+<<<<<<< HEAD
       - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v7
+=======
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
         with:
           python-version: "3.11"
           cache: pip
@@ -37,6 +43,7 @@ jobs:
           pip-audit --desc 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || true
           echo '```' >> "$GITHUB_STEP_SUMMARY"
 
+<<<<<<< HEAD
       - uses: actions/setup-node@v6
         with:
           node-version: "20"
@@ -49,6 +56,12 @@ jobs:
         working-directory: apps/web
         run: npm ci --no-audit --no-fund
 
+=======
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
       - name: npm outdated
         working-directory: apps/web
         run: |
@@ -61,9 +74,15 @@ jobs:
     name: Database health
     runs-on: ubuntu-latest
     steps:
+<<<<<<< HEAD
       - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v7
+=======
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
         with:
           python-version: "3.11"
           cache: pip
@@ -137,6 +156,7 @@ jobs:
             echo "_Skipped: Supabase credentials are not configured._" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+<<<<<<< HEAD
           # -f so an HTTP error (401/403/404) fails the step instead of being
           # parsed as a payload. Without it a rejected request produced a JSON
           # error body that the count below silently accepted.
@@ -162,6 +182,14 @@ jobs:
             exit 1
           fi
           echo "Backups reported: $COUNT" >> "$GITHUB_STEP_SUMMARY"
+=======
+          RESPONSE=$(curl -sS -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+            "https://api.supabase.com/v1/projects/$SUPABASE_PROJECT_REF/database/backups")
+          echo '```json' >> "$GITHUB_STEP_SUMMARY"
+          echo "$RESPONSE" | head -c 2000 >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          COUNT=$(echo "$RESPONSE" | jq 'length' 2>/dev/null || echo 0)
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
           if [ "$COUNT" -eq 0 ]; then
             echo "::warning::No backups reported for the project. Verify the backup schedule."
           fi
@@ -170,7 +198,11 @@ jobs:
     name: Configuration drift
     runs-on: ubuntu-latest
     steps:
+<<<<<<< HEAD
       - uses: actions/checkout@v7
+=======
+      - uses: actions/checkout@v4
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
 
       - name: Compare deployed config against the template
         env:
@@ -178,12 +210,15 @@ jobs:
           # service and is the variable the deploy workflow already uses.
           API_URL: ${{ vars.PRODUCTION_API_URL || vars.PUBLIC_API_URL }}
         run: |
+<<<<<<< HEAD
           # The drift assertion below runs as `python ... | tee`, and a pipeline
           # reports the exit status of its LAST command. Without pipefail a
           # `raise SystemExit("DRIFT: ...")` is swallowed by tee, so the step
           # exits 0 and the gate can never fail. pipefail makes the step fail
           # when the assertion fails.
           set -o pipefail
+=======
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
           echo "### Configuration drift" >> "$GITHUB_STEP_SUMMARY"
           if [ -z "${API_URL:-}" ]; then
             echo "::warning::Neither PRODUCTION_API_URL nor PUBLIC_API_URL is set; the drift check cannot run."
@@ -206,6 +241,7 @@ jobs:
             exit 1
           }
           cat health.json
+<<<<<<< HEAD
           # The assertion is run WITHOUT a pipeline. `python ... | tee` reports
           # tee's exit status, so a failing assertion exited 0 and this gate
           # could never fail. Writing to a file and exiting with the checker's
@@ -213,12 +249,16 @@ jobs:
           # not depend on that separate fix.
           set +e
           python - <<'PY' > drift.txt 2>&1
+=======
+          python - <<'PY' 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
           import json
           d = json.load(open("health.json"))
           print("| Field | Value |")
           print("| --- | --- |")
           for k in ("status", "environment", "version", "trading_mode"):
               print(f"| {k} | {d.get(k, 'n/a')} |")
+<<<<<<< HEAD
           db = d.get("database") or {}
           print(f"| database.ok | {db.get('ok', 'n/a')} |")
           problems = []
@@ -240,12 +280,18 @@ jobs:
           cat drift.txt
           cat drift.txt >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
+=======
+          if d.get("trading_mode") != "paper":
+              raise SystemExit("DRIFT: production is not reporting trading_mode=paper")
+          PY
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
 
       - name: Open an issue if drift was detected
         if: failure()
         uses: actions/github-script@v9
         with:
           script: |
+<<<<<<< HEAD
             // issues.create returns 422 if any name in `labels` does not exist,
             // which would make the alert step fail exactly when it is needed.
             // Ensure both labels exist first; a 404 means "create it", any
@@ -278,6 +324,14 @@ jobs:
                 'This is either real configuration drift (the service is not',
                 'reporting `trading_mode=paper`) or the health endpoint could not',
                 'be reached. Check the run log to tell which.',
+=======
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: '[maintenance] Configuration drift detected',
+              body: [
+                'The scheduled maintenance run detected configuration drift.',
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
                 '',
                 `Run: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
                 '',

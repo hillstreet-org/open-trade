@@ -132,11 +132,21 @@ class Backtester:
                 )
                 continue
 
+<<<<<<< HEAD
             # Record the equity at THIS bar's close before acting on the
             # signal. The signal is executed at the next bar's open, so a
             # point recorded after the rebalance would contain a fill that
             # has not happened yet at this timestamp - one bar of look-ahead
             # in the curve that feeds every metric.
+=======
+            # Decide on the close of bar i, execute at the open of bar i+1.
+            # This is the only honest way to avoid look-ahead bias.
+            signal = strategy(history, engine.portfolio.position(cfg.symbol).quantity)
+            if i + 1 < len(bars):
+                next_open = bars[i + 1].open
+                self._rebalance(engine, signal, next_open)
+
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
             snap = engine.snapshot({cfg.symbol: bar.close})
             equity_curve.append(
                 EquityPoint(
@@ -147,6 +157,7 @@ class Backtester:
                 )
             )
 
+<<<<<<< HEAD
             # Decide on the close of bar i, execute at the open of bar i+1.
             # This is the only honest way to avoid look-ahead bias.
             signal = strategy(history, engine.portfolio.position(cfg.symbol).quantity)
@@ -154,6 +165,8 @@ class Backtester:
                 next_open = bars[i + 1].open
                 self._rebalance(engine, signal, next_open)
 
+=======
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
         final = engine.snapshot({cfg.symbol: bars[-1].close})
         metrics = PerformanceAnalyzer().analyze(equity_curve, cfg.initial_capital, engine.trades)
         return BacktestResult(

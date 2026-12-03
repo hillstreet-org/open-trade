@@ -369,6 +369,7 @@ export interface Health {
   status: string;
   version: string;
   environment: string;
+<<<<<<< HEAD
   database: { ok: boolean; engine?: string; latency_ms?: number; error?: string };
   market_data: Record<string, unknown>;
   fx: Record<string, unknown>;
@@ -376,6 +377,14 @@ export interface Health {
   agent_queue: Record<string, number>;
   uptime_seconds: number;
   trading_mode: string;
+=======
+  database: Record<string, unknown>;
+  market_data: Record<string, unknown>;
+  scheduler: Record<string, unknown>;
+  agent_queue: Record<string, number>;
+  uptime_seconds: number;
+  simulated: boolean;
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
 }
 
 // -- AI providers -----------------------------------------------------------
