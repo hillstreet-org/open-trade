@@ -150,7 +150,14 @@ jobs:
       - name: Build
         run: npm run build
         env:
-          NEXT_PUBLIC_API_BASE_URL: ${{ vars.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000' }}
+          # The app reads NEXT_PUBLIC_API_URL (apps/web/lib/api.ts:
+          # `process.env.NEXT_PUBLIC_API_URL`), and apps/web/Dockerfile passes
+          # that same name. This step used to set NEXT_PUBLIC_API_BASE_URL,
+          # which nothing in the app reads, so the CI build always fell back to
+          # the hardcoded http://localhost:8000 default and never exercised the
+          # configured API origin. PUBLIC_API_URL is the repo's canonical
+          # variable (docker-publish.yml uses it for the same build arg).
+          NEXT_PUBLIC_API_URL: ${{ vars.PUBLIC_API_URL || 'http://localhost:8000/api/v1' }}
 
       - name: npm audit
         # `|| true` made this step unable to fail: a high-severity advisory in a
