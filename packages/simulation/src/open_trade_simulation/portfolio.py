@@ -64,12 +64,17 @@ class Portfolio:
             raise ValueError(f"insufficient cash: need {total}, have {self.cash}")
 
         new_qty = q8(pos.quantity + quantity)
+        # The commission is part of what the units cost, so it belongs in the
+        # cost basis. Without it, apply_sell's (price - average_cost) * qty
+        # omits the buy fee and realized_pnl overstates the true profit by
+        # exactly that fee, while unrealized_pnl is overstated by the same
+        # amount for as long as the position is open.
         if pos.quantity > ZERO:
             pos.average_cost = q2(
-                (pos.average_cost * pos.quantity + price * quantity) / new_qty
+                (pos.average_cost * pos.quantity + price * quantity + fee) / new_qty
             )
         else:
-            pos.average_cost = q2(price)
+            pos.average_cost = q2((cost + fee) / quantity)
             pos.opened_at = at or utcnow()
         pos.quantity = new_qty
         pos.fees_paid = q2(pos.fees_paid + fee)
