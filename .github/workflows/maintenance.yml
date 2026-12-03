@@ -41,6 +41,14 @@ jobs:
         with:
           node-version: "20"
 
+      # ``npm outdated`` compares the *installed* tree against the registry.
+      # Nothing installed it here (ci.yml runs `npm ci`, this job never did), so
+      # every dependency was reported ``MISSING`` with an empty ``Location`` and
+      # the audit produced no usable signal at all. Install first.
+      - name: Install web dependencies
+        working-directory: apps/web
+        run: npm ci --no-audit --no-fund
+
       - name: npm outdated
         working-directory: apps/web
         run: |
