@@ -164,6 +164,8 @@ jobs:
       contents: write
       pull-requests: write
       checks: read
+      # Needed by the post-merge dispatch below (actions.createWorkflowDispatch).
+      actions: write
     steps:
       - name: Wait for "CI OK" on the PR head commit
         id: gate
@@ -265,3 +267,17 @@ jobs:
               owner, repo, pull_number, sha, merge_method: 'squash',
             });
             console.log(`Merged #${pull_number} at ${sha} after "CI OK" passed.`);
+
+            // A merge performed with the repository GITHUB_TOKEN does NOT
+            // trigger `push` workflows: GitHub suppresses runs for events
+            // created by that token to stop recursion. Without this, the merge
+            // lands on main with no CI run and no docker-publish/deploy run,
+            // and production stays on the previous commit. `workflow_dispatch`
+            // is not subject to that suppression. auto-merge.yml already does
+            // this for its own merge path; this fallback path did not.
+            for (const workflow_id of ['ci.yml', 'docker-publish.yml']) {
+              await github.rest.actions.createWorkflowDispatch({
+                owner, repo, workflow_id, ref: 'main',
+              });
+              console.log(`Dispatched ${workflow_id} on main.`);
+            }
