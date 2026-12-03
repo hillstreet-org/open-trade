@@ -122,11 +122,10 @@ def _band_pct(values: dict) -> Decimal:
 
 
 def buy_low_sell_high_signal(
-    closes: list[Decimal], *, band_pct: Decimal
-) -> tuple[str, Decimal, Decimal]:
+    closes: list[Decimal], *, band_pct: Decimal) -> tuple[str, Decimal, Decimal]:
     """Classify the latest close against its recent mean.
 
-    Returns ``(action, deviation_pct, mean)`` where action is ``buy``, ``sell``
+    Returns ``(action, deviation_pct, mean)`` where action is ``buy``, ``sell`b
     or ``hold``. Deliberately simple and explainable: a paper-trading strategy
     should be auditable, not a black box. The mean is the reference; a close
     more than ``band_pct`` below it is "low", more than ``band_pct`` above it is
@@ -275,8 +274,15 @@ async def run_cycle_for_user(
         equity = engine.snapshot({proposal.symbol: price}).equity
         notional = abs(equity * proposal.target_weight)
         open_positions = sum(1 for p in engine.portfolio.positions.values() if p.is_open)
+        # Pass the side and the position being traded so the gate can tell a
+        # risk-reducing sell from a risk-increasing buy (see RiskEngine).
+        held = engine.portfolio.position(proposal.symbol)
         check = risk.pre_trade_check(
-            equity=equity, order_notional=notional, open_positions=open_positions
+            equity=equity,
+            order_notional=notional,
+            open_positions=open_positions,
+            side=proposal.action,
+            current_position_notional=abs(held.quantity * price),
         )
         if not check.passed:
             raise ValueError(check.message)

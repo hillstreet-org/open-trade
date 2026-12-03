@@ -197,8 +197,24 @@ class RiskEngine:
         equity: Decimal,
         order_notional: Decimal,
         open_positions: int,
+        side: str | None = None,
+        current_position_notional: Decimal | None = None,
     ) -> RiskCheck:
-        """Gate applied before a manual or agent order is accepted."""
+        """Gate applied before a manual or agent order is accepted.
+
+        ``side`` and ``current_position_notional`` let the gate tell a
+        risk-increasing order from a risk-reducing one. Without them the
+        concentration and position-count limits were applied to the *gross
+        order size*, so a SELL that closed or trimmed a position was refused
+        for being "too large" - the one order that can only lower exposure was
+        the one the risk gate blocked. A position that had grown past the cap
+        could never be sold down, and at the open-position limit a sell that
+        would free a slot was refused.
+
+        A sell is now gated on the position that *remains* after it, and never
+        on the position-count limit (a sell cannot open a position). A buy, or
+        an order whose side is unknown, is gated exactly as before.
+        """
         if equity <= ZERO:
             return RiskCheck(
                 rule="pre_trade_equity",
@@ -207,6 +223,40 @@ class RiskEngine:
                 passed=False,
             )
         pct = q2(order_notional / equity * Decimal("100"))
+
+        if side == "sell":
+            # A sell can only reduce exposure, so the limit that matters is the
+            # size of the position left behind, not the size of the order. An
+            # unknown current position is treated as zero: the simulation
+            # engine rejects an oversell, so this cannot create exposure.
+            remaining = max(
+                ZERO, (current_position_notional or ZERO) - order_notional
+            )
+            remaining_pct = q2(remaining / equity * Decimal("100"))
+            if remaining_pct > self.max_position_pct:
+                return RiskCheck(
+                    rule="pre_trade_concentration",
+                    severity="critical",
+                    message=(
+                        f"position would still be {remaining_pct}% of equity after "
+                        f"this sell, above the {self.max_position_pct}% limit"
+                    ),
+                    observed=remaining_pct,
+                    threshold=self.max_position_pct,
+                    passed=False,
+                )
+            return RiskCheck(
+                rule="pre_trade",
+                severity="info",
+                message=(
+                    f"sell reduces the position to {remaining_pct}% of equity, "
+                    "within limits"
+                ),
+                observed=remaining_pct,
+                threshold=self.max_position_pct,
+                passed=True,
+            )
+
         if pct > self.max_position_pct:
             return RiskCheck(
                 rule="pre_trade_concentration",
