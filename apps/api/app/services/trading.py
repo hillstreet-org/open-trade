@@ -275,12 +275,21 @@ def persist_ledger(db: Session, account: TradingAccount, engine: SimulationEngin
 
 
 def persist_trades(db: Session, account: TradingAccount, engine: SimulationEngine) -> None:
-    existing_count = len(
-        list(db.scalars(select(TradeRow.id).where(TradeRow.account_id == account.id)))
+    # Dedupe by trade id, not by row count. ``engine.reset()`` clears
+    # ``engine.trades`` while the ``trade_records`` rows stay in the DB, so a
+    # count-based slice (``engine.trades[existing_count:]``) silently dropped
+    # every trade of the new session after a reset. Matching on the id the
+    # engine already assigns keeps this idempotent and reset-safe.
+    existing_ids = set(
+        db.scalars(select(TradeRow.id).where(TradeRow.account_id == account.id))
     )
-    for trade in engine.trades[existing_count:]:
+    for trade in engine.trades:
+        if trade.id in existing_ids:
+            continue
+        existing_ids.add(trade.id)
         db.add(
             TradeRow(
+                id=trade.id,
                 account_id=account.id,
                 symbol=trade.symbol,
                 side=trade.side.value,
