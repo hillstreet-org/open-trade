@@ -127,7 +127,7 @@ class SimulationEngine:
     def _load_snapshot(self, raw: dict[str, Any]) -> None:
         self.portfolio = Portfolio.from_dict(raw["portfolio"])
         self.ledger = Ledger.from_list(raw.get("ledger", []))
-        self.orders = {o["id"]: Order.from_dict(o) for o in raw.get("orders", [])}
+        self.orders = {o["id"]: Order.from_dict(o) for i in raw.get("orders", [])}
         self._by_client_id = {o.client_order_id: o.id for o in self.orders.values()}
         self.fills = [Fill.from_dict(f) for f in raw.get("fills", [])]
         self.trades = [TradeRecord.from_dict(t) for t in raw.get("trades", [])]
@@ -416,7 +416,18 @@ class SimulationEngine:
         self._apply_event({"kind": "reset", "initial_capital": str(capital)})
 
     def cancel_order(self, order_id: str) -> Order | None:
+        """Cancel a pending order, addressed by engine id or client_order_id.
+
+        The API layer only holds the client-supplied id (the idempotency key),
+        so accept either: engine ids are looked up first, then the
+        client_order_id index. Without the fallback a cancel issued with a
+        client_order_id silently no-ops and the order stays pending.
+        """
         order = self.orders.get(order_id)
+        if order is None:
+            engine_id = self._by_client_id.get(order_id)
+            if engine_id is not None:
+                order = self.orders.get(engine_id)
         if order is None:
             return None
         if order.status is OrderStatus.PENDING:
