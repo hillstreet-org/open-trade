@@ -127,7 +127,11 @@ class SimulationEngine:
     def _load_snapshot(self, raw: dict[str, Any]) -> None:
         self.portfolio = Portfolio.from_dict(raw["portfolio"])
         self.ledger = Ledger.from_list(raw.get("ledger", []))
+<<<<<<< HEAD
         self.orders = {o["id"]: Order.from_dict(o) for i in raw.get("orders", [])}
+=======
+        self.orders = {o["id"]: Order.from_dict(o) for o in raw.get("orders", [])}
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
         self._by_client_id = {o.client_order_id: o.id for o in self.orders.values()}
         self.fills = [Fill.from_dict(f) for f in raw.get("fills", [])]
         self.trades = [TradeRecord.from_dict(t) for t in raw.get("trades", [])]
@@ -158,6 +162,7 @@ class SimulationEngine:
             self.store.record({**event, "seq": self._seq})
 
     def _apply_event(self, event: dict[str, Any]) -> None:
+<<<<<<< HEAD
         """Replay one journalled event onto current state.
 
         The sequence counter must advance with the journal, not only with
@@ -170,6 +175,9 @@ class SimulationEngine:
         seq = int(event.get("seq", 0))
         if seq > self._seq:
             self._seq = seq
+=======
+        """Replay one journalled event onto current state."""
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
         kind = event.get("kind")
         if kind == "genesis":
             capital = D(event["initial_capital"])
@@ -190,6 +198,7 @@ class SimulationEngine:
                 journal=False,
             )
         elif kind == "deposit":
+<<<<<<< HEAD
             amount = D(event["amount"])
             self.portfolio.cash = q2(self.portfolio.cash + amount)
             # ``deposit()`` adds to ``initial_capital`` as well as cash; the
@@ -197,6 +206,10 @@ class SimulationEngine:
             # balance against the wrong capital base and overstates the return.
             self.portfolio.initial_capital = q2(self.portfolio.initial_capital + amount)
             self.ledger.append(LedgerEntryType.DEPOSIT, amount, memo=event.get("memo", ""))
+=======
+            self.portfolio.cash = q2(self.portfolio.cash + D(event["amount"]))
+            self.ledger.append(LedgerEntryType.DEPOSIT, D(event["amount"]), memo=event.get("memo", ""))
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
         elif kind == "reset":
             capital = D(event["initial_capital"])
             self.portfolio = Portfolio(cash=capital, initial_capital=capital)
@@ -427,6 +440,7 @@ class SimulationEngine:
         self._apply_event({"kind": "reset", "initial_capital": str(capital)})
 
     def cancel_order(self, order_id: str) -> Order | None:
+<<<<<<< HEAD
         """Cancel a pending order, addressed by engine id or client_order_id.
 
         The API layer only holds the client-supplied id (the idempotency key),
@@ -440,6 +454,10 @@ class SimulationEngine:
             if engine_id is not None:
                 order = self.orders.get(engine_id)
         if order is None:
+=======
+        order = self.orders.get(order_id)
+        if order is None:
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
             return None
         if order.status is OrderStatus.PENDING:
             order.status = OrderStatus.CANCELLED

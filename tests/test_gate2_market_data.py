@@ -166,6 +166,7 @@ async def test_offline_candles_are_labelled():
     assert all(c.source == "offline-reference" for c in candles)
 
 
+<<<<<<< HEAD
 @pytest.mark.asyncio
 async def test_larger_request_refetches_instead_of_truncating_cache():
     """A small read must not truncate a later, larger request.
@@ -191,6 +192,8 @@ async def test_larger_request_refetches_instead_of_truncating_cache():
     assert fetch_limits == [200, 1000]
 
 
+=======
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
 # ---------------------------------------------------------------------------
 # duplicate market events
 # ---------------------------------------------------------------------------

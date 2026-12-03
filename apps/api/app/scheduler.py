@@ -135,6 +135,7 @@ class Scheduler:
                 peak, day_start = peak_and_day_start(db, account.id)
                 checks = RiskEngine().evaluate(
                     equity=snap.equity,
+<<<<<<< HEAD
                     # The engine's Position objects carry exactly the fields the
                     # rules read (symbol, quantity, last_mark), so they can be
                     # passed straight through. Passing ``[]`` here silently
@@ -142,6 +143,9 @@ class Scheduler:
                     # (position_concentration, cash_buffer) on the scheduled
                     # path, so a concentrated book raised no RiskEvent.
                     positions=positions,
+=======
+                    positions=[],  # engine positions are not ORM rows; see below
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
                     prices=prices,
                     peak_equity=peak,
                     day_start_equity=day_start,

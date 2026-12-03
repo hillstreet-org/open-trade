@@ -130,6 +130,7 @@ query($environmentId: String!, $serviceId: String!) {
 }
 """
 
+<<<<<<< HEAD
 TERMINAL = {"SUCCESS", "FAILED", "CRASHED", "REMOVED", "SKIPPED"}
 
 
@@ -156,6 +157,18 @@ def wait_for(service_id: str, label: str, previous_id: str | None, timeout_s: in
         if node and node["id"] != previous_id:
             status = node["status"]
             if status in TERMINAL:
+=======
+
+def wait_for(service_id: str, timeout_s: int = 900) -> str:
+    deadline = time.time() + timeout_s
+    status = "UNKNOWN"
+    while time.time() < deadline:
+        data = gql(LATEST, {"environmentId": ENVIRONMENT_ID, "serviceId": service_id})
+        edges = data["deployments"]["edges"]
+        if edges:
+            status = edges[0]["node"]["status"]
+            if status in {"SUCCESS", "FAILED", "CRASHED", "REMOVED", "SKIPPED"}:
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
                 return status
         time.sleep(15)
     return status
@@ -169,6 +182,7 @@ def main() -> int:
         print(f"[{label}] reconnecting to {image}")
         gql(CONNECT, {"serviceId": service_id, "image": image})
 
+<<<<<<< HEAD
         # Record the deployment that exists BEFORE we trigger, so the wait
         # below cannot mistake it for the one this run creates.
         previous = latest_deployment(service_id)
@@ -178,6 +192,12 @@ def main() -> int:
         gql(DEPLOY, {"environmentId": ENVIRONMENT_ID, "serviceId": service_id})
 
         status = wait_for(service_id, label, previous_id)
+=======
+        print(f"[{label}] deploying")
+        gql(DEPLOY, {"environmentId": ENVIRONMENT_ID, "serviceId": service_id})
+
+        status = wait_for(service_id)
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
         print(f"[{label}] deployment status: {status}")
         if status != "SUCCESS":
             failures.append(f"{label}: {status}")

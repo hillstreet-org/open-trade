@@ -109,6 +109,7 @@ def test_health_endpoint_contract(client, state_dir):
     assert body["status"] in ("ok", "degraded")
     assert "database" in body and "market_data" in body
     assert body["trading_mode"] == "paper"
+<<<<<<< HEAD
     # The probe must report a measured round-trip, not a hardcoded 0.
     # A range check alone cannot tell a measurement from a constant, because 0
     # is itself a valid latency. The old hardcoded `latency_ms = 0` was an
@@ -144,6 +145,8 @@ def test_health_latency_is_measured_not_hardcoded(client, state_dir, monkeypatch
     body = client.get("/api/v1/health").json()
     # Two perf_counter() calls, 0.25 s apart -> 250.0 ms.
     assert body["database"]["latency_ms"] == 250.0
+=======
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
 
 
 def test_liveness_and_readiness(client, state_dir):

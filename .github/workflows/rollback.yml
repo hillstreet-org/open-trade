@@ -65,7 +65,11 @@ jobs:
     outputs:
       target: ${{ steps.t.outputs.target }}
     steps:
+<<<<<<< HEAD
       - uses: actions/checkout@v7
+=======
+      - uses: actions/checkout@v4
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
         with:
           fetch-depth: 0
 
@@ -80,6 +84,7 @@ jobs:
             # Git tags are the wrong source: this repo carries only v1.0.4, so
             # `git describe` either fails or yields a tag that was never
             # published — which is exactly how this job failed before.
+<<<<<<< HEAD
             #
             # Docker Hub returns `ordering=last_updated` NEWEST FIRST, so
             # results[0] is the tag that is deployed right now. Two cases:
@@ -89,6 +94,8 @@ jobs:
             #     newest one. Without this the manual path re-deployed the
             #     current (broken) image and then reported a successful
             #     rollback, because the health probe passed on the same build.
+=======
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
             FAILED_SHA="${{ github.event.workflow_run.head_sha }}"
             SHORT="${FAILED_SHA:0:7}"
             TARGET=$(curl -fsS \
@@ -99,6 +106,7 @@ jobs:
           tags = [t['name'] for t in json.load(sys.stdin).get('results', [])]
           # Prefer the api tags (no -web/-worker suffix).
           api = [t for t in tags if not t.endswith('-web') and not t.endswith('-worker')]
+<<<<<<< HEAD
           if short:
               # A failed commit is known: roll back to the newest tag that is
               # not that commit.
@@ -107,6 +115,9 @@ jobs:
               # Manual rollback with no target given: the newest tag is what is
               # deployed now, so the previous known-good is the one after it.
               good = api[1:]
+=======
+          good = [t for t in api if not short or short not in t]
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
           print(good[0] if good else '')
           ")
             if [ -z "$TARGET" ]; then
@@ -146,7 +157,11 @@ jobs:
     environment:
       name: ${{ needs.detect.outputs.environment }}
     steps:
+<<<<<<< HEAD
       - uses: actions/checkout@v7
+=======
+      - uses: actions/checkout@v4
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
 
       - name: Verify target image exists
         run: |
@@ -237,6 +252,7 @@ jobs:
             const target = '${{ needs.investigate.outputs.target }}';
             const failed = '${{ needs.detect.outputs.failed_run }}';
             const ok = '${{ needs.rollback.result }}' === 'success';
+<<<<<<< HEAD
 
             // issues.create returns 422 when a label does not exist, which
             // would make this alert fail exactly when it is needed - on a
@@ -257,6 +273,8 @@ jobs:
               }
             }
 
+=======
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
             const body = [
               `## Deployment failure — ${env}`,
               '',

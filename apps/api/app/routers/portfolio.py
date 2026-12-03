@@ -128,16 +128,22 @@ async def create_order(
     ref = D(payload.limit_price) if payload.order_type == "limit" and payload.limit_price else price
     notional = q2(D(payload.quantity) * ref)
     open_positions = sum(1 for p in engine.portfolio.positions.values() if p.is_open)
+<<<<<<< HEAD
     # The side and the position being traded are what let the gate tell a
     # risk-reducing sell from a risk-increasing buy. Without them a sell that
     # closed a position was refused for being "too large".
     held = engine.portfolio.position(payload.symbol)
+=======
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
     check = RiskEngine.from_params(params).pre_trade_check(
         equity=engine.snapshot({payload.symbol: price}).equity,
         order_notional=notional,
         open_positions=open_positions,
+<<<<<<< HEAD
         side=payload.side,
         current_position_notional=q2(held.quantity * ref),
+=======
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
     )
     if not check.passed:
         record_audit(
@@ -268,6 +274,7 @@ async def reset_account(
     engine = trading_svc.load_engine(account)
     engine.reset(D(account.initial_capital))
     engine.persist()
+<<<<<<< HEAD
     # A reset starts the account over, so the persisted history of the old run
     # must go with it. Deleting only the positions left the previous run's
     # orders, fills and ledger lines behind: the ledger is append-only and
@@ -281,6 +288,8 @@ async def reset_account(
         db.delete(row)
     for row in db.scalars(select(LedgerRow).where(LedgerRow.account_id == account.id)):
         db.delete(row)
+=======
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
     for row in db.scalars(select(PositionRow).where(PositionRow.account_id == account.id)):
         db.delete(row)
     db.flush()

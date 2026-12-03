@@ -275,6 +275,7 @@ def persist_ledger(db: Session, account: TradingAccount, engine: SimulationEngin
 
 
 def persist_trades(db: Session, account: TradingAccount, engine: SimulationEngine) -> None:
+<<<<<<< HEAD
     # Dedupe by trade id, not by row count. ``engine.reset()`` clears
     # ``engine.trades`` while the ``trade_records`` rows stay in the DB, so a
     # count-based slice (``engine.trades[existing_count:]``) silently dropped
@@ -290,6 +291,14 @@ def persist_trades(db: Session, account: TradingAccount, engine: SimulationEngin
         db.add(
             TradeRow(
                 id=trade.id,
+=======
+    existing_count = len(
+        list(db.scalars(select(TradeRow.id).where(TradeRow.account_id == account.id)))
+    )
+    for trade in engine.trades[existing_count:]:
+        db.add(
+            TradeRow(
+>>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
                 account_id=account.id,
                 symbol=trade.symbol,
                 side=trade.side.value,
