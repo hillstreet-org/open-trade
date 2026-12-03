@@ -158,7 +158,18 @@ class SimulationEngine:
             self.store.record({**event, "seq": self._seq})
 
     def _apply_event(self, event: dict[str, Any]) -> None:
-        """Replay one journalled event onto current state."""
+        """Replay one journalled event onto current state.
+
+        The sequence counter must advance with the journal, not only with
+        ``_journal``. A replay that leaves ``_seq`` behind the journal makes the
+        next ``_journal`` reuse a sequence number that already exists, so the
+        following restore replays that event a second time (duplicate fills,
+        double-counted cash). Advancing here keeps ``_seq`` equal to the highest
+        replayed sequence, which is what ``replay(after_seq=...)`` assumes.
+        """
+        seq = int(event.get("seq", 0))
+        if seq > self._seq:
+            self._seq = seq
         kind = event.get("kind")
         if kind == "genesis":
             capital = D(event["initial_capital"])
