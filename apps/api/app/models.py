@@ -78,9 +78,19 @@ class User(Base, TimestampMixin):
     # The encrypted value lives in ``totp_secret_ciphertext``.
     totp_secret_ref: Mapped[str | None] = mapped_column(String(120), nullable=True)
     totp_secret_ciphertext: Mapped[str | None] = mapped_column(Text, nullable=True)
-    totp_enrolled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    totp_enrolled_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     mfa_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The highest TOTP time-step already accepted for this user. A code is only
+    # valid for one 30-second step, so recording the step it was used in makes a
+    # second presentation of the same code fail. Without this a sniffed code
+    # (shoulder-surfed, or replayed from a proxy log) could be used again for the
+    # rest of its window -- the module docstring promised this and nothing did it.
+    totp_last_step: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    email_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     oauth_linked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
     # -- profile -----------------------------------------------------------
@@ -109,7 +119,9 @@ class UserRecoveryCode(Base):
     )
     code_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
 
 
 class UserInvite(Base):
@@ -128,7 +140,9 @@ class UserInvite(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
 
 
 class OAuthIdentity(Base):
@@ -152,7 +166,9 @@ class OAuthIdentity(Base):
     provider_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     token_secret_ref: Mapped[str | None] = mapped_column(String(120), nullable=True)
     scopes: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
-    linked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    linked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
@@ -173,7 +189,9 @@ class OAuthAuthorizationRequest(Base):
     link_user_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
 
 
 class AIProvider(Base, TimestampMixin):
@@ -239,7 +257,9 @@ class AutoInvestPlan(Base):
     __tablename__ = "auto_invest_plans"
     __table_args__ = (Index("ix_autoinvest_user_created", "user_id", "created_at"),)
 
-    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("aip_plan"))
+    id: Mapped[str] = mapped_column(
+        String(40), primary_key=True, default=lambda: new_id("aip_plan")
+    )
     user_id: Mapped[str] = mapped_column(
         String(40), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
@@ -249,7 +269,9 @@ class AutoInvestPlan(Base):
     amount_per_cycle: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
     frequency: Mapped[str] = mapped_column(String(24), nullable=False, default="weekly")
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
     read_only: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
 
@@ -269,7 +291,9 @@ class AutoInvestExecution(Base):
     price: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
     quantity: Mapped[Decimal] = mapped_column(QTY, nullable=False, default=Decimal("0"))
     fee: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
-    executed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    executed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
     read_only: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
 
@@ -309,7 +333,9 @@ class TradingAccount(Base, TimestampMixin):
     base_currency: Mapped[str] = mapped_column(String(12), nullable=False, default="USDT")
     display_currency: Mapped[str] = mapped_column(String(12), nullable=False, default="PHP")
 
-    initial_capital_php: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("500"))
+    initial_capital_php: Mapped[Decimal] = mapped_column(
+        MONEY, nullable=False, default=Decimal("500")
+    )
     initial_capital: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
     funding_fx_rate: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("58.5"))
     funding_fx_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -333,7 +359,10 @@ class Position(Base, TimestampMixin):
 
     id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("pos"))
     account_id: Mapped[str] = mapped_column(
-        String(40), ForeignKey("trading_accounts.id", ondelete="CASCADE"), nullable=False, index=True
+        String(40),
+        ForeignKey("trading_accounts.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     symbol: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
     quantity: Mapped[Decimal] = mapped_column(QTY, nullable=False, default=Decimal("0"))
@@ -361,7 +390,10 @@ class Order(Base, TimestampMixin):
 
     id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("ord"))
     account_id: Mapped[str] = mapped_column(
-        String(40), ForeignKey("trading_accounts.id", ondelete="CASCADE"), nullable=False, index=True
+        String(40),
+        ForeignKey("trading_accounts.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     client_order_id: Mapped[str] = mapped_column(String(64), nullable=False)
     symbol: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
@@ -389,7 +421,10 @@ class Fill(Base):
 
     id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("fil"))
     account_id: Mapped[str] = mapped_column(
-        String(40), ForeignKey("trading_accounts.id", ondelete="CASCADE"), nullable=False, index=True
+        String(40),
+        ForeignKey("trading_accounts.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     order_id: Mapped[str] = mapped_column(
         String(40), ForeignKey("orders.id", ondelete="CASCADE"), nullable=False, index=True
@@ -401,7 +436,9 @@ class Fill(Base):
     notional: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
     fee: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
     slippage: Mapped[Decimal] = mapped_column(MONEY, nullable=False, default=Decimal("0"))
-    filled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    filled_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
     simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
 
@@ -416,7 +453,10 @@ class LedgerEntry(Base):
 
     id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("led"))
     account_id: Mapped[str] = mapped_column(
-        String(40), ForeignKey("trading_accounts.id", ondelete="CASCADE"), nullable=False, index=True
+        String(40),
+        ForeignKey("trading_accounts.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     seq: Mapped[int] = mapped_column(Integer, nullable=False)
     entry_type: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
@@ -426,7 +466,9 @@ class LedgerEntry(Base):
     quantity: Mapped[Decimal | None] = mapped_column(QTY, nullable=True)
     reference: Mapped[str | None] = mapped_column(String(64), nullable=True)
     memo: Mapped[str] = mapped_column(String(255), nullable=False, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
     simulated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
 
@@ -438,7 +480,10 @@ class TradeRecord(Base, TimestampMixin):
 
     id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("trd"))
     account_id: Mapped[str] = mapped_column(
-        String(40), ForeignKey("trading_accounts.id", ondelete="CASCADE"), nullable=False, index=True
+        String(40),
+        ForeignKey("trading_accounts.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     symbol: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
     side: Mapped[str] = mapped_column(String(8), nullable=False)
@@ -464,7 +509,10 @@ class EquitySnapshot(Base):
 
     id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("eqs"))
     account_id: Mapped[str] = mapped_column(
-        String(40), ForeignKey("trading_accounts.id", ondelete="CASCADE"), nullable=False, index=True
+        String(40),
+        ForeignKey("trading_accounts.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     as_of: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     cash: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
@@ -586,7 +634,9 @@ class AgentEvent(Base):
     locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     locked_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
@@ -597,7 +647,11 @@ class AgentConfig(Base, TimestampMixin):
 
     id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("agc"))
     user_id: Mapped[str] = mapped_column(
-        String(40), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, unique=True, index=True
+        String(40),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+        index=True,
     )
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     autonomy_level: Mapped[str] = mapped_column(String(24), nullable=False, default="suggest")
@@ -620,7 +674,10 @@ class RiskEvent(Base):
 
     id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("rsk"))
     account_id: Mapped[str] = mapped_column(
-        String(40), ForeignKey("trading_accounts.id", ondelete="CASCADE"), nullable=False, index=True
+        String(40),
+        ForeignKey("trading_accounts.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     severity: Mapped[str] = mapped_column(String(16), nullable=False, default="info", index=True)
     rule: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -628,7 +685,9 @@ class RiskEvent(Base):
     observed_value: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
     threshold_value: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
     acknowledged: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
 
 
 class Notification(Base):
@@ -645,7 +704,9 @@ class Notification(Base):
     body: Mapped[str] = mapped_column(Text, nullable=False, default="")
     link: Mapped[str | None] = mapped_column(String(255), nullable=True)
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
 
 
 class AuditLog(Base):
@@ -675,7 +736,9 @@ class AuditLog(Base):
     detail: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     prev_hash: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     hash: Mapped[str] = mapped_column(String(64), nullable=False, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
 
 
 class Integration(Base, TimestampMixin):
@@ -731,7 +794,10 @@ class MarketDataQuality(Base):
     candle_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     gap_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     issues: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
-    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    checked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
 
 # The agent-layer tables live in ``models_agent`` (kept separate so the agent
 # layer can be imported without pulling in the whole ORM). Import them here so
