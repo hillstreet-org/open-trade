@@ -179,8 +179,13 @@ class SimulationEngine:
                 journal=False,
             )
         elif kind == "deposit":
-            self.portfolio.cash = q2(self.portfolio.cash + D(event["amount"]))
-            self.ledger.append(LedgerEntryType.DEPOSIT, D(event["amount"]), memo=event.get("memo", ""))
+            amount = D(event["amount"])
+            self.portfolio.cash = q2(self.portfolio.cash + amount)
+            # ``deposit()`` adds to ``initial_capital`` as well as cash; the
+            # replay must do the same, or a snapshot-less restore rebuilds the
+            # balance against the wrong capital base and overstates the return.
+            self.portfolio.initial_capital = q2(self.portfolio.initial_capital + amount)
+            self.ledger.append(LedgerEntryType.DEPOSIT, amount, memo=event.get("memo", ""))
         elif kind == "reset":
             capital = D(event["initial_capital"])
             self.portfolio = Portfolio(cash=capital, initial_capital=capital)
