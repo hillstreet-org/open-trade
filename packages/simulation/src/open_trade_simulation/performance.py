@@ -131,8 +131,14 @@ class PerformanceAnalyzer:
                 metrics.sharpe_ratio = q2(Decimal(str(sharpe)))
             downside = [r for r in returns if r < rf_per_period]
             if downside:
+                # Downside deviation is the root-mean-square of the shortfalls
+                # over ALL observations: a period that did not fall short
+                # contributes 0 to the sum but still counts in the denominator.
+                # Dividing by len(downside) instead inflates the ratio by
+                # sqrt(n / n_downside), so a strategy looks better the fewer
+                # losing periods it has.
                 down_dev = math.sqrt(
-                    sum((r - rf_per_period) ** 2 for r in downside) / len(downside)
+                    sum((r - rf_per_period) ** 2 for r in downside) / len(returns)
                 )
                 if down_dev > 0:
                     sortino = (mean - rf_per_period) / down_dev * math.sqrt(self.periods_per_year)
