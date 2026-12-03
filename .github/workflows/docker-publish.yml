@@ -63,7 +63,7 @@ jobs:
       short_sha: ${{ steps.v.outputs.short_sha }}
       is_release: ${{ steps.v.outputs.is_release }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -125,7 +125,7 @@ jobs:
       # overwrite the same keys), so digests travel as an artifact instead.
       version: ${{ needs.meta.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: docker/setup-buildx-action@v4
 
@@ -261,7 +261,7 @@ jobs:
       name: production
       url: ${{ vars.PUBLIC_APP_URL }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Check Railway credentials
         id: gate

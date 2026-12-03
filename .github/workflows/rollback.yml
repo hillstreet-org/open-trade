@@ -65,7 +65,7 @@ jobs:
     outputs:
       target: ${{ steps.t.outputs.target }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -130,7 +130,7 @@ jobs:
     environment:
       name: ${{ needs.detect.outputs.environment }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Verify target image exists
         run: |
