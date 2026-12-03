@@ -36,7 +36,7 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -108,7 +108,7 @@ jobs:
       name: production
       url: ${{ vars.PRODUCTION_APP_URL || vars.PUBLIC_APP_URL }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Railway's CLI rejects a workspace token (rlwy_wksp_...) with
       # "Invalid RAILWAY_TOKEN"; the public GraphQL API accepts it. Both
