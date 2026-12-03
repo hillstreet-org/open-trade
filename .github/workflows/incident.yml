@@ -40,32 +40,53 @@ jobs:
     steps:
       - name: Normalise payload
         id: p
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_TITLE: ${{ github.event.client_payload.title }}
+          DISPATCH_DETAIL: ${{ github.event.client_payload.detail }}
+          DISPATCH_SEVERITY: ${{ github.event.client_payload.severity }}
+          DISPATCH_SENTRY_URL: ${{ github.event.client_payload.sentry_url }}
+          DISPATCH_REQUEST_ID: ${{ github.event.client_payload.request_id }}
+          INPUT_TITLE: ${{ github.event.inputs.title }}
+          INPUT_DETAIL: ${{ github.event.inputs.detail }}
+          INPUT_SEVERITY: ${{ github.event.inputs.severity }}
         run: |
-          if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
-            TITLE="${{ github.event.client_payload.title }}"
-            DETAIL="${{ github.event.client_payload.detail }}"
-            SEVERITY="${{ github.event.client_payload.severity }}"
-            SENTRY_URL="${{ github.event.client_payload.sentry_url }}"
-            REQUEST_ID="${{ github.event.client_payload.request_id }}"
+          if [ "$EVENT_NAME" = "repository_dispatch" ]; then
+            TITLE="$DISPATCH_TITLE"
+            DETAIL="$DISPATCH_DETAIL"
+            SEVERITY="$DISPATCH_SEVERITY"
+            SENTRY_URL="$DISPATCH_SENTRY_URL"
+            REQUEST_ID="$DISPATCH_REQUEST_ID"
           else
-            TITLE="${{ github.event.inputs.title }}"
-            DETAIL="${{ github.event.inputs.detail }}"
-            SEVERITY="${{ github.event.inputs.severity }}"
+            TITLE="$INPUT_TITLE"
+            DETAIL="$INPUT_DETAIL"
+            SEVERITY="$INPUT_SEVERITY"
             SENTRY_URL=""
             REQUEST_ID=""
           fi
-          [ -z "$TITLE" ] && TITLE="Runtime exception in Open Trade"
-          [ -z "$SEVERITY" ] && SEVERITY="medium"
+
+          if [ -z "$TITLE" ]; then TITLE="Runtime exception in Open Trade"; fi
+          if [ -z "$SEVERITY" ]; then SEVERITY="medium"; fi
+
+          # The single-line outputs must not contain newlines, or the
+          # key=value lines written to $GITHUB_OUTPUT would be split.
+          TITLE=$(printf '%s' "$TITLE" | tr '\n' ' ')
+          SEVERITY=$(printf '%s' "$SEVERITY" | tr '\n' ' ')
+          SENTRY_URL=$(printf '%s' "$SENTRY_URL" | tr '\n' ' ')
+          REQUEST_ID=$(printf '%s' "$REQUEST_ID" | tr '\n' ' ')
+
+          # Detail is free-form: it is a stack trace, so it is multi-line and
+          # may contain quotes, backticks, $, and lines that look like a
+          # heredoc delimiter. Keep it in a file so no downstream step has to
+          # re-parse or re-interpolate it.
+          printf '%s' "$DETAIL" > "$RUNNER_TEMP/incident-detail.md"
+
           {
             echo "title=$TITLE"
             echo "severity=$SEVERITY"
             echo "sentry_url=$SENTRY_URL"
             echo "request_id=$REQUEST_ID"
-          } >> "$GITHUB_OUTPUT"
-          {
-            echo "detail<<EOF"
-            echo "$DETAIL"
-            echo "EOF"
+            echo "detail_file=$RUNNER_TEMP/incident-detail.md"
           } >> "$GITHUB_OUTPUT"
 
       - name: Create Linear issue
@@ -73,6 +94,13 @@ jobs:
         env:
           LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
           LINEAR_TEAM_ID: ${{ vars.LINEAR_TEAM_ID }}
+          SEVERITY: ${{ steps.p.outputs.severity }}
+          TITLE: ${{ steps.p.outputs.title }}
+          REQUEST_ID: ${{ steps.p.outputs.request_id }}
+          SENTRY_URL: ${{ steps.p.outputs.sentry_url }}
+          DETAIL_FILE: ${{ steps.p.outputs.detail_file }}
+          EVENT_NAME: ${{ github.event_name }}
+          COMMIT_SHA: ${{ github.sha }}
         run: |
           if [ -z "$LINEAR_API_KEY" ] || [ -z "$LINEAR_TEAM_ID" ]; then
             echo "::warning::LINEAR_API_KEY or LINEAR_TEAM_ID is not configured; skipping Linear issue creation."
@@ -81,29 +109,30 @@ jobs:
           fi
 
           PRIORITY=3
-          case "${{ steps.p.outputs.severity }}" in
+          case "$SEVERITY" in
             critical) PRIORITY=1 ;;
             high) PRIORITY=2 ;;
             medium) PRIORITY=3 ;;
             low) PRIORITY=4 ;;
           esac
 
-          DESCRIPTION=$(cat <<EOF
-          **Severity:** ${{ steps.p.outputs.severity }}
-          **Source:** ${{ github.event_name }}
-          **Commit:** ${{ github.sha }}
-          **Request ID:** ${{ steps.p.outputs.request_id }}
-          **Sentry:** ${{ steps.p.outputs.sentry_url }}
-
-          ---
-
-          ${{ steps.p.outputs.detail }}
-          EOF
-          )
+          # Build the description with printf + cat so the detail is copied
+          # byte-for-byte and never re-expanded by the shell.
+          {
+            printf '**Severity:** %s\n' "$SEVERITY"
+            printf '**Source:** %s\n' "$EVENT_NAME"
+            printf '**Commit:** %s\n' "$COMMIT_SHA"
+            printf '**Request ID:** %s\n' "$REQUEST_ID"
+            printf '**Sentry:** %s\n' "$SENTRY_URL"
+            printf '\n---\n\n'
+            cat "$DETAIL_FILE"
+            printf '\n'
+          } > "$RUNNER_TEMP/incident-description.md"
+          DESCRIPTION=$(cat "$RUNNER_TEMP/incident-description.md")
 
           PAYLOAD=$(jq -n \
             --arg teamId "$LINEAR_TEAM_ID" \
-            --arg title "${{ steps.p.outputs.title }}" \
+            --arg title "$TITLE" \
             --arg description "$DESCRIPTION" \
             --argjson priority "$PRIORITY" \
             '{query: "mutation($teamId:String!,$title:String!,$description:String!,$priority:Int!){issueCreate(input:{teamId:$teamId,title:$title,description:$description,priority:$priority}){success issue{id identifier url}}}", variables:{teamId:$teamId,title:$title,description:$description,priority:$priority}}')
@@ -127,36 +156,76 @@ jobs:
 
       - name: Open a tracking issue in this repository
         uses: actions/github-script@v9
+        env:
+          INCIDENT_TITLE: ${{ steps.p.outputs.title }}
+          INCIDENT_SEVERITY: ${{ steps.p.outputs.severity }}
+          INCIDENT_REQUEST_ID: ${{ steps.p.outputs.request_id }}
+          INCIDENT_SENTRY_URL: ${{ steps.p.outputs.sentry_url }}
+          INCIDENT_DETAIL_FILE: ${{ steps.p.outputs.detail_file }}
+          LINEAR_URL: ${{ steps.linear.outputs.url }}
         with:
           script: |
-            const linear = '${{ steps.linear.outputs.url }}';
+            const fs = require('fs');
+
+            // Read the payload from the environment and from a file. Never
+            // interpolate it into this script: a multi-line stack trace inside
+            // a quoted JS string is a syntax error, and any quote, backtick or
+            // ${...} in the payload would be evaluated as code.
+            const title = process.env.INCIDENT_TITLE;
+            const detail = fs.readFileSync(process.env.INCIDENT_DETAIL_FILE, 'utf8');
+            const linear = process.env.LINEAR_URL;
+
             const body = [
-              `## ${'${{ steps.p.outputs.title }}'}`,
+              `## ${title}`,
               '',
-              `- **Severity:** ${{ steps.p.outputs.severity }}`,
+              `- **Severity:** ${process.env.INCIDENT_SEVERITY}`,
               `- **Commit:** \`${context.sha}\``,
-              `- **Request ID:** ${{ steps.p.outputs.request_id }}`,
-              `- **Sentry:** ${{ steps.p.outputs.sentry_url }}`,
+              `- **Request ID:** ${process.env.INCIDENT_REQUEST_ID}`,
+              `- **Sentry:** ${process.env.INCIDENT_SENTRY_URL}`,
               linear ? `- **Linear:** ${linear}` : '- **Linear:** not created (integration not configured)',
               '',
               '### Detail',
               '',
-              '${{ steps.p.outputs.detail }}',
+              detail,
             ].join('\n');
+
+            // issues.create fails with 422 if the label does not exist, so make
+            // sure it is there before filing the incident.
+            try {
+              await github.rest.issues.getLabel({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                name: 'incident',
+              });
+            } catch (e) {
+              if (e.status !== 404) throw e;
+              await github.rest.issues.createLabel({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                name: 'incident',
+                color: 'd73a4a',
+                description: 'Runtime incident',
+              });
+            }
+
             await github.rest.issues.create({
               owner: context.repo.owner,
               repo: context.repo.repo,
-              title: `[incident] ${{ steps.p.outputs.title }}`,
+              title: `[incident] ${title}`,
               body,
               labels: ['incident'],
             });
 
       - name: Summary
+        env:
+          SEVERITY: ${{ steps.p.outputs.severity }}
+          LINEAR_CREATED: ${{ steps.linear.outputs.created }}
+          LINEAR_URL: ${{ steps.linear.outputs.url }}
         run: |
           {
             echo "### Incident reported"
             echo
-            echo "- Severity: ${{ steps.p.outputs.severity }}"
-            echo "- Linear issue created: ${{ steps.linear.outputs.created }}"
-            echo "- Linear: ${{ steps.linear.outputs.url }}"
+            echo "- Severity: $SEVERITY"
+            echo "- Linear issue created: $LINEAR_CREATED"
+            echo "- Linear: $LINEAR_URL"
           } >> "$GITHUB_STEP_SUMMARY"
