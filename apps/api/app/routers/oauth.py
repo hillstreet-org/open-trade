@@ -31,10 +31,12 @@ import hashlib
 import logging
 import secrets
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.security import HTTPAuthorizationCredentials
+from jose import JWTError, jwt
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -53,7 +55,10 @@ from ..schemas import (
     TokenResponse,
     UserOut,
 )
-from ..security import CurrentUser, create_access_token, issue_refresh_token
+from ..security import (
+    CurrentUser, bearer, create_access_token, issue_refresh_token, looks_like_personal_token,
+)
+from .mfa import mfa_required_for
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/oauth", tags=["oauth"])
@@ -61,6 +66,7 @@ router = APIRouter(prefix="/oauth", tags=["oauth"])
 PROVIDERS: dict[str, dict[str, str]] = {
     "google": {"display_name": "Google"},
     "github": {"display_name": "GitHub"},
+    "auth0": {"display_name": "Auth0"},
 }
 
 
@@ -82,6 +88,25 @@ def _config(provider: str) -> dict[str, str | None]:
             "token_url": settings.oauth_github_token_url,
             "userinfo_url": settings.oauth_github_userinfo_url,
             "scopes": settings.oauth_github_scopes,
+        }
+    if provider == "auth0":
+        issuer = (settings.oauth_auth0_issuer or "").rstrip("/")
+        try:
+            url = urlsplit(issuer)
+            if (
+                url.scheme != "https" or not url.hostname or url.netloc != url.hostname
+                or url.path or url.query or url.fragment
+            ):
+                issuer = ""
+        except ValueError:
+            issuer = ""
+        return {
+            "issuer": f"{issuer}/" if issuer else None,
+            "client_id": settings.oauth_auth0_client_id if issuer else None,
+            "client_secret": settings.oauth_auth0_client_secret,
+            "authorize_url": f"{issuer}/authorize",
+            "token_url": f"{issuer}/oauth/token",
+            "scopes": "openid profile email",
         }
     raise HTTPException(status_code=404, detail=f"unknown OAuth provider '{provider}'")
 
@@ -122,6 +147,23 @@ def authorize(
     link_user_id: str | None = Query(default=None, description="Set to link to an existing account"),
     db: Session = Depends(get_db),
 ) -> OAuthAuthorizeOut:
+    if link_user_id is not None:
+        raise HTTPException(status_code=400, detail="Start account linking from your profile")
+    return _authorize(provider, db)
+
+
+@router.post("/auth0/link", response_model=OAuthAuthorizeOut)
+def authorize_auth0_link(
+    user: CurrentUser,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+    db: Session = Depends(get_db),
+) -> OAuthAuthorizeOut:
+    if credentials is None or looks_like_personal_token(credentials.credentials):
+        raise HTTPException(status_code=403, detail="Account linking requires a signed-in session")
+    return _authorize("auth0", db, user.id)
+
+
+def _authorize(provider: str, db: Session, link_user_id: str | None = None) -> OAuthAuthorizeOut:
     cfg = _config(provider)
     if not _is_configured(provider):
         raise HTTPException(
@@ -161,6 +203,11 @@ def authorize(
         params["access_type"] = "online"
         params["prompt"] = "select_account"
 
+    if provider == "auth0":
+        params["nonce"] = state
+        if link_user_id:
+            params["prompt"] = "login"
+
     return OAuthAuthorizeOut(
         provider=provider,
         authorize_url=f"{cfg['authorize_url']}?{urlencode(params)}",
@@ -190,12 +237,14 @@ def _consume_state(db: Session, provider: str, state: str) -> OAuthAuthorization
     return row
 
 
-async def _exchange_code(provider: str, code: str, verifier: str) -> dict:
+async def _exchange_code(
+    provider: str, code: str, verifier: str, redirect_uri: str
+) -> dict:
     cfg = _config(provider)
     data = {
         "grant_type": "authorization_code",
         "code": code,
-        "redirect_uri": settings.oauth_redirect_uri,
+        "redirect_uri": redirect_uri,
         "client_id": cfg["client_id"],
         "client_secret": cfg["client_secret"],
         "code_verifier": verifier,
@@ -265,6 +314,49 @@ async def _fetch_profile(provider: str, access_token: str) -> tuple[str, str | N
     return account_id, (str(email) if email else None), name
 
 
+async def _auth0_profile(tokens: dict, nonce: str) -> tuple[str, str | None, str]:
+    cfg = _config("auth0")
+    issuer = cfg["issuer"]
+    token = tokens.get("id_token")
+    if not isinstance(token, str) or not issuer:
+        raise HTTPException(status_code=400, detail="Auth0 returned no identity token")
+    try:
+        header = jwt.get_unverified_header(token)
+        if header.get("alg") != "RS256" or not header.get("kid"):
+            raise JWTError("Unexpected Auth0 signing algorithm or key")
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.get(f"{issuer}.well-known/jwks.json")
+            response.raise_for_status()
+            keys = response.json()["keys"]
+        key = next(
+            (key for key in keys if key.get("kid") == header["kid"] and key.get("kty") == "RSA"),
+            None,
+        )
+        if key is None:
+            raise JWTError("Unknown Auth0 signing key")
+        claims = jwt.decode(
+            token, key, algorithms=["RS256"], issuer=issuer, audience=cfg["client_id"],
+            access_token=tokens.get("access_token"),
+            options={"require_exp": True, "require_iat": True, "require_sub": True,
+                     "require_iss": True, "require_aud": True},
+        )
+        if claims.get("nonce") != nonce or not claims["sub"]:
+            raise JWTError("Invalid Auth0 nonce or subject")
+        audience = claims["aud"]
+        if (isinstance(audience, list) and len(audience) > 1) or "azp" in claims:
+            if claims.get("azp") != cfg["client_id"]:
+                raise JWTError("Invalid Auth0 authorized party")
+    except (JWTError, ValueError, TypeError, KeyError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid Auth0 identity token") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="Auth0 signing keys are unavailable") from exc
+
+    subject = hashlib.sha256(f"{issuer}\0{claims['sub']}".encode()).hexdigest()
+    email = claims.get("email")
+    verified_email = email if isinstance(email, str) and claims.get("email_verified") is True else None
+    return subject, verified_email, str(claims.get("name") or "")
+
+
 @router.post("/callback", response_model=None)
 async def callback(
     payload: OAuthCallbackIn, db: Session = Depends(get_db)
@@ -279,8 +371,11 @@ async def callback(
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=400, detail="stored PKCE verifier is unreadable") from exc
 
-    tokens = await _exchange_code(provider, payload.code, verifier)
-    account_id, email, display_name = await _fetch_profile(provider, tokens["access_token"])
+    tokens = await _exchange_code(provider, payload.code, verifier, state_row.redirect_uri)
+    if provider == "auth0":
+        account_id, email, display_name = await _auth0_profile(tokens, payload.state)
+    else:
+        account_id, email, display_name = await _fetch_profile(provider, tokens["access_token"])
 
     identity = db.scalar(
         select(OAuthIdentity).where(
@@ -290,6 +385,8 @@ async def callback(
     )
 
     if identity is not None:
+        if state_row.link_user_id and identity.user_id != state_row.link_user_id:
+            raise HTTPException(status_code=409, detail="This identity is linked to another account")
         user = db.get(User, identity.user_id)
         if user is None or not user.is_active:
             raise HTTPException(status_code=403, detail="the linked account is disabled")
@@ -300,8 +397,17 @@ async def callback(
         # Link to an existing local account by verified email, otherwise create
         # one. A new OAuth user gets the least-privileged role.
         user = None
-        if email:
+        if provider == "auth0" and state_row.link_user_id:
+            user = db.get(User, state_row.link_user_id)
+            if user is None or not user.is_active:
+                raise HTTPException(status_code=403, detail="the local account is disabled")
+        elif email:
             user = db.scalar(select(User).where(User.email == email.lower()))
+            if provider == "auth0" and user is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Sign in to your existing account and link Auth0 from your profile.",
+                )
         if user is None:
             if not email:
                 raise HTTPException(
@@ -338,9 +444,12 @@ async def callback(
         user.oauth_linked = True
         db.flush()
 
+    if not user.is_active:
+        raise HTTPException(status_code=403, detail="the local account is disabled")
+
     record_audit(
         db,
-        action="auth.oauth_login",
+        action="auth.oauth_link" if state_row.link_user_id else "auth.oauth_login",
         user_id=user.id,
         actor=user.email,
         resource_type="user",
@@ -355,6 +464,15 @@ async def callback(
             mfa_token=issue_mfa_challenge(user),
             enrollment_required=False,
             detail="Enter the code from your authenticator app to finish signing in.",
+        )
+
+    if provider == "auth0" and settings.mfa_login_challenge_enabled and (
+        mfa_required_for(user.role) or user.mfa_required
+    ):
+        return MFARequiredOut(
+            mfa_token=issue_mfa_challenge(user),
+            enrollment_required=True,
+            detail="Set up your authenticator app to finish signing in.",
         )
 
     user.last_login_at = datetime.now(timezone.utc)

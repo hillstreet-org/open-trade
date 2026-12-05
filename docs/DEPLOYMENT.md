@@ -227,3 +227,33 @@ simulation state outside the PostgreSQL dump.
 
 Validate the API, an authenticated portfolio read, and a single healthy
 scheduler against the restored database before updating the dashboard origin.
+
+## Auth0 sign-in
+
+Create or reuse a Regular Web Application in the Auth0 tenant. Enable the
+authorization-code grant and RS256 signing. Add the public dashboard's exact
+`/login` URL to **Allowed Callback URLs**. The static dashboard returns the
+authorization code to FastAPI, which performs the exchange and validates the
+Auth0 ID token. Set these API environment variables:
+
+- `OPEN_TRADE_OAUTH_AUTH0_ISSUER` to the tenant's HTTPS issuer, including its trailing slash.
+- `OPEN_TRADE_OAUTH_AUTH0_CLIENT_ID` and `OPEN_TRADE_OAUTH_AUTH0_CLIENT_SECRET` from the Auth0 application.
+- `OPEN_TRADE_OAUTH_REDIRECT_URI` to the same registered `/login` callback.
+
+Store the client secret on the API server. Use separate Auth0 applications for
+local and production callbacks. On an account already restored from backup,
+sign in using its existing method, then select **Link Auth0** in the profile.
+Auth0 sign-in never attaches a new identity to an existing account by email.
+An existing account's app-level MFA requirements still apply. Validate a new
+sign-in and an existing-account link on the final dashboard origin before
+changing production callbacks.
+
+## Cloudflare migration boundary
+
+Pages serves the static dashboard and R2 can hold objects. The existing
+FastAPI process, its PostgreSQL schema, and the standalone scheduler need
+a backend runtime and a PostgreSQL database. Hyperdrive can connect to an
+existing PostgreSQL server, while D1 uses SQLite semantics. A Workers and
+D1 replacement requires porting the database access, transaction behavior,
+scheduler and API, then comparing restored data and results against PostgreSQL.
+Running the existing containers on Cloudflare requires Workers Paid.

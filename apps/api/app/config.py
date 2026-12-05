@@ -223,6 +223,10 @@ class Settings(BaseSettings):
     oauth_github_userinfo_url: str = "https://api.github.com/user"
     oauth_github_scopes: str = "read:user user:email"
 
+    oauth_auth0_issuer: str | None = None
+    oauth_auth0_client_id: str | None = None
+    oauth_auth0_client_secret: str | None = None
+
     # Where the browser is sent back to after a successful OAuth callback.
     oauth_redirect_uri: str = "http://localhost:3000/login"
     # How long an authorization request (state + PKCE verifier) stays valid.
@@ -297,11 +301,12 @@ class Settings(BaseSettings):
             # URL. Left at the localhost default in production, every provider
             # answers "redirect_uri_mismatch" and the login page looks broken
             # with no explanation. Fail the boot instead.
-            if self.oauth_google_client_id and "localhost" in self.oauth_redirect_uri:
+            if (self.oauth_google_client_id or self.oauth_auth0_client_id) and not (
+                self.oauth_redirect_uri.startswith("https://")
+                and "localhost" not in self.oauth_redirect_uri
+            ):
                 problems.append(
-                    "OPEN_TRADE_OAUTH_REDIRECT_URI still points at localhost while a "
-                    "Google client id is configured; set it to the public dashboard "
-                    "URL and register that exact URI in the Google console"
+                    "OPEN_TRADE_OAUTH_REDIRECT_URI must use the public HTTPS dashboard URL"
                 )
         return problems
 

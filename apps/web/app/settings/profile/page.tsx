@@ -19,6 +19,7 @@ import { LoginActivityPanel } from "@/components/login-activity";
 import { PageHeader, Shell } from "@/components/shell";
 import { Badge, ErrorState, Loading, Panel, SimulatedNote } from "@/components/ui";
 import { api } from "@/lib/api";
+import { OAUTH_PROVIDER_KEY, OAUTH_STATE_KEY } from "@/lib/oauth";
 import { when } from "@/lib/format";
 import type {
   MFAEnrollment,
@@ -57,6 +58,7 @@ export default function ProfilePage() {
   // LoginActivityPanel) ---
   const [mfa, setMfa] = useState<MFAStatus | null>(null);
   const [identities, setIdentities] = useState<OAuthIdentity[]>([]);
+  const [auth0Configured, setAuth0Configured] = useState(false);
   const [securityBusy, setSecurityBusy] = useState<string | null>(null);
   const [securityNotice, setSecurityNotice] = useState<{
     tone: "good" | "bad";
@@ -70,10 +72,29 @@ export default function ProfilePage() {
 
   const loadSecurity = useCallback(async () => {
     // Each of these is independent: a failure in one must not blank the others.
-    const [m, ids] = await Promise.allSettled([api.mfaStatus(), api.oauthIdentities()]);
+    const [m, ids, providers] = await Promise.allSettled([
+      api.mfaStatus(), api.oauthIdentities(), api.oauthProviders(),
+    ]);
+    if (providers.status === "fulfilled") {
+      setAuth0Configured(providers.value.some((p) => p.provider === "auth0" && p.configured));
+    }
     if (m.status === "fulfilled") setMfa(m.value);
     if (ids.status === "fulfilled") setIdentities(ids.value);
   }, []);
+
+  async function linkAuth0() {
+    setSecurityBusy("link:auth0");
+    setSecurityNotice(null);
+    try {
+      const request = await api.oauthLinkAuth0();
+      window.sessionStorage.setItem(OAUTH_STATE_KEY, request.state);
+      window.sessionStorage.setItem(OAUTH_PROVIDER_KEY, "auth0");
+      window.location.assign(request.authorize_url);
+    } catch (err) {
+      setSecurityNotice({ tone: "bad", text: err instanceof Error ? err.message : String(err) });
+      setSecurityBusy(null);
+    }
+  }
 
   const load = useCallback(async () => {
     try {
@@ -665,10 +686,15 @@ export default function ProfilePage() {
                 title="Linked sign-in providers"
                 subtitle="OAuth identities attached to this account"
               >
+                {auth0Configured && !identities.some((identity) => identity.provider === "auth0") && (
+                  <button className="btn mb-3" disabled={securityBusy === "link:auth0"}
+                    onClick={() => void linkAuth0()}>
+                    Link Auth0
+                  </button>
+                )}
                 {identities.length === 0 ? (
                   <p className="text-xs leading-relaxed text-slate-500">
-                    No OAuth provider is linked. You can sign in with Google or GitHub from the
-                    login page once an administrator configures the provider.
+                    No sign-in providers are linked to this account.
                   </p>
                 ) : (
                   <div className="space-y-2">

@@ -39,6 +39,7 @@ import type {
   OAuthAuthorize,
   OAuthIdentity,
   OAuthProvider,
+  OAuthProviderName,
   Order,
   Portfolio,
   RiskEvent,
@@ -458,8 +459,9 @@ export const api = {
   // -- OAuth --------------------------------------------------------------
   oauthProviders: () => get<OAuthProvider[]>("/oauth/providers"),
   oauthAuthorize: (provider: string) => get<OAuthAuthorize>(`/oauth/${provider}/authorize`),
-  oauthCallback: (body: { provider: "google" | "github"; code: string; state: string }) =>
+  oauthCallback: (body: { provider: OAuthProviderName; code: string; state: string }) =>
     post<TokenResponse | MFAChallenge>("/oauth/callback", body),
+  oauthLinkAuth0: () => post<OAuthAuthorize>("/oauth/auth0/link", {}),
   oauthIdentities: () => get<OAuthIdentity[]>("/oauth/identities"),
   unlinkIdentity: (id: string) => del<void>(`/oauth/identities/${id}`),
 

@@ -627,7 +627,7 @@ class OAuthAuthorizeOut(BaseModel):
 
 
 class OAuthCallbackIn(BaseModel):
-    provider: Literal["google", "github"]
+    provider: Literal["google", "github", "auth0"]
     code: str = Field(min_length=1, max_length=2000)
     state: str = Field(min_length=1, max_length=200)
 

@@ -421,8 +421,10 @@ export interface AIProviderTestResult {
 
 // -- OAuth ------------------------------------------------------------------
 
+export type OAuthProviderName = "google" | "github" | "auth0";
+
 export interface OAuthProvider {
-  provider: "google" | "github";
+  provider: OAuthProviderName;
   display_name: string;
   configured: boolean;
   authorize_url: string | null;
