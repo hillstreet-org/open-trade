@@ -199,3 +199,31 @@ checks health, and opens an incident issue. It never rewrites history.
 - [ ] A `trader` calling `GET /api/v1/audit` gets **403**
 - [ ] 11 rapid login attempts return **429** with `Retry-After`
 - [ ] Frontend loads and reaches the API (no CORS error in the console)
+
+## Recover an InsForge Open Trade database
+
+Use a trusted PostgreSQL dump and an empty destination schema. The shared
+InsForge dump includes provider and other application schemas. Extract the
+Open Trade schema to a private file outside the repository:
+
+```bash
+python scripts/extract_open_trade_backup.py /path/to/backup.sql.gz /private/path/open_trade.sql
+psql "$OPEN_TRADE_RESTORE_DSN" -X -v ON_ERROR_STOP=1 --single-transaction -f /private/path/open_trade.sql
+```
+
+The destination needs the source dump's owner and grant roles, an
+`auth.jwt()` function for the imported RLS policies, and `pgcrypto` functions
+accessible in `public` for the imported secret resolver. Check the destination
+provider's equivalents in a rehearsal first. Keep `open_trade` out of exposed
+Data API schemas. The restore creates the schema and fails if it already exists.
+The restore DSN uses a PostgreSQL client URL, without the SQLAlchemy
+`+psycopg` suffix.
+
+Compare source and restored table counts before applying Alembic through the API
+release, using `OPEN_TRADE_DB_SCHEMA=open_trade`. Keep the existing
+`OPEN_TRADE_SECRETS_KEY` available for encrypted rows and preserve the
+API and worker state volumes if they are recoverable. They contain paper
+simulation state outside the PostgreSQL dump.
+
+Validate the API, an authenticated portfolio read, and a single healthy
+scheduler against the restored database before updating the dashboard origin.
