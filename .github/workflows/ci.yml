@@ -60,14 +60,18 @@ jobs:
       - name: Tests
         run: |
           mkdir -p reports
-          pytest packages apps/api agents tests -q --junitxml=reports/pytest.xml
+          # The QA and API conftests set different database and auth settings at import time.
+          status=0
+          pytest packages apps/api/tests agents -q --junitxml=reports/pytest-unit.xml || status=1
+          pytest tests -q --junitxml=reports/pytest-qa.xml || status=1
+          exit "$status"
 
       - name: Upload test report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: pytest-report
-          path: reports/pytest.xml
+          path: reports/pytest-*.xml
           if-no-files-found: ignore
 
   # ---------------------------------------------------------------------------
