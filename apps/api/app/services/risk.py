@@ -197,7 +197,6 @@ class RiskEngine:
         equity: Decimal,
         order_notional: Decimal,
         open_positions: int,
-<<<<<<< HEAD
         side: str | None = None,
         current_position_notional: Decimal | None = None,
     ) -> RiskCheck:
@@ -216,10 +215,6 @@ class RiskEngine:
         on the position-count limit (a sell cannot open a position). A buy, or
         an order whose side is unknown, is gated exactly as before.
         """
-=======
-    ) -> RiskCheck:
-        """Gate applied before a manual or agent order is accepted."""
->>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
         if equity <= ZERO:
             return RiskCheck(
                 rule="pre_trade_equity",
@@ -228,7 +223,6 @@ class RiskEngine:
                 passed=False,
             )
         pct = q2(order_notional / equity * Decimal("100"))
-<<<<<<< HEAD
 
         if side == "sell":
             # A sell can only reduce exposure, so the limit that matters is the
@@ -263,8 +257,6 @@ class RiskEngine:
                 passed=True,
             )
 
-=======
->>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
         if pct > self.max_position_pct:
             return RiskCheck(
                 rule="pre_trade_concentration",

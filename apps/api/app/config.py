@@ -45,7 +45,6 @@ class Settings(BaseSettings):
     allow_registration: bool = True
 
     # -- paper trading -----------------------------------------------------
-<<<<<<< HEAD
     # The trading mode this build reports on /health. There is no
     # live-execution path in this codebase, so the only value the engine can
     # honour is "paper"; the field exists so the mode is *stated* from
@@ -53,8 +52,6 @@ class Settings(BaseSettings):
     # that sets anything else is caught by the config-drift gate in
     # .github/workflows/maintenance.yml instead of silently reporting "paper".
     trading_mode: str = "paper"
-=======
->>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
     initial_capital_php: float = 500.0
     base_currency: str = "USDT"
     display_currency: str = "PHP"

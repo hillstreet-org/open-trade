@@ -143,16 +143,18 @@ select count(*) from information_schema.tables where table_schema = 'public';
 ## 5. Cloudflare Pages
 
 - Project: `open-trade-web`
-- Build command: `npm ci && npm run build`
-- Build output: `apps/web/out`
 - Root directory: `apps/web`
-- Environment: `NEXT_PUBLIC_API_BASE_URL` = the Railway API origin
+- Build command: `npm ci && npm run build -- --webpack`
+- Build output directory: `out`
+- Build variables: `OPEN_TRADE_PAGES_EXPORT=1` and `NEXT_PUBLIC_API_URL` set to the HTTPS API URL including `/api/v1`.
 
-`apps/web/wrangler.toml` sets the security headers (HSTS, `X-Frame-Options`,
-`nosniff`, referrer policy) and immutable caching for `/_next/static/*`.
+Pages reads `out/_headers`, copied from `apps/web/public/_headers` by Next.js.
+The API and scheduler run separately. The Railway web image continues to use
+Next.js standalone output by default.
 
-After the first deploy, add the Pages domain to `OPEN_TRADE_CORS_ORIGINS` on
-Railway and redeploy the API.
+Validate API health and an authenticated dashboard request before switching
+traffic. Add the exact Pages origin to `OPEN_TRADE_CORS_ORIGINS` on the API,
+and configure the approved OAuth callback before testing Google sign-in.
 
 ## 6. Release flow
 

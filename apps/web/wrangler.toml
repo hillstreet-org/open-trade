@@ -6,27 +6,11 @@
 
 name = "open-trade-web"
 compatibility_date = "2026-11-01"
-pages_build_output_dir = "apps/web/out"
+pages_build_output_dir = "./out"
 
-# The API origin is injected at build time as NEXT_PUBLIC_API_BASE_URL.
+# The API origin is injected at build time as NEXT_PUBLIC_API_URL.
 # Set it in the Pages project's environment variables (Production and Preview),
 # not here — it differs per environment.
 
 [vars]
 NEXT_PUBLIC_APP_NAME = "Open Trade"
-
-# Security headers applied to every response at the edge.
-[[headers]]
-for = "/*"
-  [headers.values]
-  X-Frame-Options = "DENY"
-  X-Content-Type-Options = "nosniff"
-  Referrer-Policy = "strict-origin-when-cross-origin"
-  Permissions-Policy = "geolocation=(), microphone=(), camera=()"
-  Strict-Transport-Security = "max-age=31536000; includeSubDomains"
-
-# Long-lived caching for immutable build assets.
-[[headers]]
-for = "/_next/static/*"
-  [headers.values]
-  Cache-Control = "public, max-age=31536000, immutable"

@@ -230,12 +230,13 @@ export const api = {
   placeOrder: (body: {
     symbol: string;
     side: "buy" | "sell";
-    quantity: string;
+    quantity?: string;
+    quote_budget?: string;
     order_type?: "market" | "limit";
     limit_price?: string;
   }) => post<Order>("/portfolio/orders", body),
   cancelOrder: (id: string) => del<Order>(`/portfolio/orders/${id}`),
-  costPreview: (body: { symbol: string; side: "buy" | "sell"; quantity: string }) =>
+  costPreview: (body: { symbol: string; side: "buy" | "sell"; quantity?: string; quote_budget?: string }) =>
     post<CostPreview>("/portfolio/cost-preview", body),
   resetPortfolio: () => post<Portfolio>("/portfolio/reset"),
 

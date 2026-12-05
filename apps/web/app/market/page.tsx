@@ -1,5 +1,6 @@
 "use client";
 
+import { MarketSwap } from "@/components/market-swap";
 import { RefreshCw, Wifi, WifiOff } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { PageHeader, Shell } from "@/components/shell";
@@ -76,7 +77,7 @@ export default function MarketPage() {
     } finally {
       setLoading(false);
     }
-  }, [interval]);
+  }, [interval, limit]);
 
   useEffect(() => {
     void load();
@@ -105,7 +106,7 @@ export default function MarketPage() {
     <Shell>
       <PageHeader
         title="Market Overview"
-        description="Public Binance spot data for the three tracked markets. Prices are real market data; every position and balance built on them is simulated."
+        description="Public Binance spot data for the tracked markets. Prices are real market data; every position and balance built on them is simulated."
         actions={
           <>
             <div className="flex rounded-lg border border-ink-700 p-0.5">
@@ -138,6 +139,7 @@ export default function MarketPage() {
         </Panel>
       ) : (
         <div className="space-y-4">
+          <MarketSwap symbols={data?.tickers.map((ticker) => ticker.symbol) ?? []} />
           {status && (
             <div
               className={`flex flex-wrap items-center gap-3 rounded-xl border px-4 py-2.5 text-xs ${
