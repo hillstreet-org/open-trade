@@ -257,3 +257,47 @@ existing PostgreSQL server, while D1 uses SQLite semantics. A Workers and
 D1 replacement requires porting the database access, transaction behavior,
 scheduler and API, then comparing restored data and results against PostgreSQL.
 Running the existing containers on Cloudflare requires Workers Paid.
+
+## Run the backend on an existing Docker host
+
+A host you already operate can run PostgreSQL and the API scheduler without
+a new hosting subscription. Cloudflare Pages serves the dashboard, and a
+named Cloudflare Tunnel routes the API hostname to `http://api:8000`. This
+requires an always-on Docker host and a hostname in your Cloudflare account.
+The host and any domain registration are separate from Cloudflare's free
+Pages and Tunnel tiers.
+
+1. Copy `deploy/self-hosted/compose.env.example` and `api.env.example` to
+   `compose.env` and `api.env` in that directory. Use the API image digest
+   from a verified Docker Hub release. Supply a URL-safe database password.
+   Keep the original encryption key for restored ciphertext. Set CORS to the
+   exact dashboard origin, set the Auth0 callback to its `/login` URL, and
+   supply the Composio key and Sentry DSN to the API only.
+2. Start only PostgreSQL. On a fresh database, stream the initialization SQL
+   to create the roles and functions needed by the scoped InsForge dump.
+
+   ```bash
+   docker compose --env-file deploy/self-hosted/compose.env -f compose.self-hosted.yml up -d --wait db
+   docker compose --env-file deploy/self-hosted/compose.env -f compose.self-hosted.yml exec -T db \
+     psql -X -U postgres -d open_trade -v ON_ERROR_STOP=1 --single-transaction \
+     < deploy/self-hosted/postgres-bootstrap.sql
+   docker compose --env-file deploy/self-hosted/compose.env -f compose.self-hosted.yml exec -T db \
+     psql -X -U postgres -d open_trade -v ON_ERROR_STOP=1 --single-transaction \
+     < /private/path/open_trade.sql
+   ```
+
+   Compare the restored table counts and migrate the saved simulation state
+   into the `state` volume before starting the API. The API release applies
+   Alembic at startup and runs one scheduler in the API process.
+
+3. Start and verify the API before publishing any hostname.
+
+   ```bash
+   docker compose --env-file deploy/self-hosted/compose.env -f compose.self-hosted.yml up -d --wait api
+   ```
+
+4. Create a named tunnel with the API hostname routed to `http://api:8000`
+   and store its token in `compose.env`. Start the `edge` profile, verify
+   public API readiness, and set the Pages build's API URL to that hostname
+   with `/api/v1`. Test Auth0 sign-in, the authenticated Composio health
+   endpoint, and Sentry event delivery before switching production traffic.
