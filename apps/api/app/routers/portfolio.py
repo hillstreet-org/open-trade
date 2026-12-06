@@ -7,8 +7,8 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from open_trade_market_data import MarketDataUnavailable
-from open_trade_simulation import Side
-from open_trade_simulation.money import D, q2
+from open_trade_simulation import Side, SimulationEngine
+from open_trade_simulation.money import D, q2, q8
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -26,6 +26,7 @@ from ..schemas import (
     CostPreviewRequest,
     FillOut,
     LedgerEntryOut,
+    MarketOrderAmount,
     OrderCreate,
     OrderOut,
     PortfolioOut,
@@ -109,6 +110,25 @@ async def get_portfolio(
     )
 
 
+def _order_quantity(
+    payload: MarketOrderAmount, engine: SimulationEngine, price: Decimal
+) -> Decimal:
+    if payload.quantity is not None:
+        return payload.quantity
+    assert payload.quote_budget is not None
+    if payload.quote_budget > engine.portfolio.cash:
+        raise HTTPException(status_code=422, detail="Insufficient simulated USDT balance")
+    quantity = engine.max_affordable_quantity(
+        symbol=payload.symbol, reference_price=price, budget=payload.quote_budget
+    )
+    preview = engine.cost_preview(
+        symbol=payload.symbol, side=Side.BUY, quantity=quantity, reference_price=price
+    )
+    if quantity <= 0 or preview.notional <= 0 or preview.notional + preview.fee > payload.quote_budget:
+        raise HTTPException(status_code=422, detail="USDT budget is too small")
+    return quantity
+
+
 @router.post("/orders", response_model=OrderOut, status_code=201)
 async def create_order(
     payload: OrderCreate,
@@ -118,32 +138,27 @@ async def create_order(
 ) -> OrderOut:
     account = get_account(db, user.id)
     params = settings_service.params_for(db, user.id)
-    engine = trading_svc.load_engine(account, params)
 
     try:
         price = D(str(await market_service().get_price(payload.symbol)))
     except MarketDataUnavailable as exc:
         raise HTTPException(status_code=503, detail=f"no price for {payload.symbol}") from exc
 
+    engine = trading_svc.load_engine(account, params)
     ref = D(payload.limit_price) if payload.order_type == "limit" and payload.limit_price else price
-    notional = q2(D(payload.quantity) * ref)
+    quantity = _order_quantity(payload, engine, price)
+    notional = q2(quantity * ref)
     open_positions = sum(1 for p in engine.portfolio.positions.values() if p.is_open)
-<<<<<<< HEAD
     # The side and the position being traded are what let the gate tell a
     # risk-reducing sell from a risk-increasing buy. Without them a sell that
     # closed a position was refused for being "too large".
     held = engine.portfolio.position(payload.symbol)
-=======
->>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
     check = RiskEngine.from_params(params).pre_trade_check(
         equity=engine.snapshot({payload.symbol: price}).equity,
         order_notional=notional,
         open_positions=open_positions,
-<<<<<<< HEAD
         side=payload.side,
         current_position_notional=q2(held.quantity * ref),
-=======
->>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
     )
     if not check.passed:
         record_audit(
@@ -156,7 +171,7 @@ async def create_order(
     order = engine.submit_order(
         symbol=payload.symbol,
         side=Side(payload.side),
-        quantity=payload.quantity,
+        quantity=quantity,
         order_type=payload.order_type,
         reference_price=price,
         limit_price=payload.limit_price,
@@ -254,16 +269,17 @@ async def cost_preview(
     db: Session = Depends(get_db),
 ) -> CostPreviewOut:
     account = get_account(db, user.id)
-    engine = trading_svc.load_engine(account)
+    engine = trading_svc.load_engine(account, settings_service.params_for(db, user.id))
     try:
         price = D(str(await market_service().get_price(payload.symbol)))
     except MarketDataUnavailable as exc:
         raise HTTPException(status_code=503, detail=f"no price for {payload.symbol}") from exc
     ref = D(payload.limit_price) if payload.limit_price else price
+    quantity = _order_quantity(payload, engine, price)
     preview = engine.cost_preview(
-        symbol=payload.symbol, side=payload.side, quantity=payload.quantity, reference_price=ref
+        symbol=payload.symbol, side=payload.side, quantity=quantity, reference_price=ref
     )
-    return CostPreviewOut(**preview.to_dict())
+    return CostPreviewOut(quantity=str(q8(quantity)), **preview.to_dict())
 
 
 @router.post("/reset", response_model=PortfolioOut)
@@ -274,7 +290,6 @@ async def reset_account(
     engine = trading_svc.load_engine(account)
     engine.reset(D(account.initial_capital))
     engine.persist()
-<<<<<<< HEAD
     # A reset starts the account over, so the persisted history of the old run
     # must go with it. Deleting only the positions left the previous run's
     # orders, fills and ledger lines behind: the ledger is append-only and
@@ -288,8 +303,6 @@ async def reset_account(
         db.delete(row)
     for row in db.scalars(select(LedgerRow).where(LedgerRow.account_id == account.id)):
         db.delete(row)
-=======
->>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
     for row in db.scalars(select(PositionRow).where(PositionRow.account_id == account.id)):
         db.delete(row)
     db.flush()

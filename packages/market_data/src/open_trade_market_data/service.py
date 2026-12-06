@@ -131,15 +131,11 @@ class MarketDataService:
         symbol = symbol.upper()
         key = (symbol, interval)
         series = self._candles[key]
-<<<<<<< HEAD
         # Refetch when the cache cannot satisfy the request. The old guard only
         # refetched below 50 bars, so a cache warmed by a small read (e.g. the
         # dashboard's 200-bar view) silently truncated a later, larger request
         # (e.g. a 1000-bar backtest) to whatever was already cached.
         if force_refresh or len(series) < min(limit, 1000):
-=======
-        if force_refresh or len(series) < min(limit, 50):
->>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
             try:
                 fetched = await self.rest.klines(symbol, interval, limit=min(limit, 1000))
                 series.clear()

@@ -1,0 +1,63 @@
+# Run the API and its single scheduler on an existing Docker host.
+# The database and API have no host port mappings.
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    networks: [database]
+    environment:
+      POSTGRES_DB: open_trade
+      POSTGRES_PASSWORD: ${OPEN_TRADE_DB_PASSWORD:?Set a URL-safe database password}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "open_trade"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  api:
+    image: ${OPEN_TRADE_API_IMAGE:?Set the verified API image from Docker Hub}
+    restart: unless-stopped
+    networks: [database, edge]
+    env_file:
+      - ${OPEN_TRADE_API_ENV_FILE:-./deploy/self-hosted/api.env}
+    environment:
+      OPEN_TRADE_DATABASE_URL: postgresql+psycopg://postgres:${OPEN_TRADE_DB_PASSWORD}@db:5432/open_trade
+      OPEN_TRADE_DB_SCHEMA: open_trade
+      OPEN_TRADE_ENVIRONMENT: production
+      OPEN_TRADE_DEBUG: "false"
+      OPEN_TRADE_STATE_DIR: /data/state
+      OPEN_TRADE_SCHEDULER_ENABLED: "true"
+    volumes:
+      - state:/data
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/v1/health/ready"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+
+  tunnel:
+    image: ${OPEN_TRADE_TUNNEL_IMAGE:-cloudflare/cloudflared:latest}
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${OPEN_TRADE_TUNNEL_TOKEN:-}
+    profiles: ["edge"]
+    networks: [edge]
+    depends_on:
+      api:
+        condition: service_healthy
+
+networks:
+  database:
+    internal: true
+  edge:
+
+volumes:
+  database:
+  state:

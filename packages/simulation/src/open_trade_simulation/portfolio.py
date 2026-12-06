@@ -64,7 +64,6 @@ class Portfolio:
             raise ValueError(f"insufficient cash: need {total}, have {self.cash}")
 
         new_qty = q8(pos.quantity + quantity)
-<<<<<<< HEAD
         # The commission is part of what the units cost, so it belongs in the
         # cost basis. Without it, apply_sell's (price - average_cost) * qty
         # omits the buy fee and realized_pnl overstates the true profit by
@@ -76,14 +75,6 @@ class Portfolio:
             )
         else:
             pos.average_cost = q2((cost + fee) / quantity)
-=======
-        if pos.quantity > ZERO:
-            pos.average_cost = q2(
-                (pos.average_cost * pos.quantity + price * quantity) / new_qty
-            )
-        else:
-            pos.average_cost = q2(price)
->>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
             pos.opened_at = at or utcnow()
         pos.quantity = new_qty
         pos.fees_paid = q2(pos.fees_paid + fee)

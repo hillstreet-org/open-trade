@@ -4,10 +4,9 @@ import { AlertTriangle, Mail } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { api, setTokens } from "@/lib/api";
-import type { MFAChallenge, MFAEnrollment, OAuthProvider, TokenResponse } from "@/lib/types";
+import type { MFAChallenge, MFAEnrollment, OAuthProvider, OAuthProviderName, TokenResponse } from "@/lib/types";
 
-const OAUTH_STATE_KEY = "open_trade_oauth_state";
-const OAUTH_PROVIDER_KEY = "open_trade_oauth_provider";
+import { OAUTH_PROVIDER_KEY, OAUTH_STATE_KEY } from "@/lib/oauth";
 
 /**
  * GitHub's mark, drawn inline.
@@ -117,7 +116,7 @@ function LoginInner() {
 
   // -- OAuth callback ------------------------------------------------------
   const finishOAuth = useCallback(
-    async (provider: "google" | "github", code: string, state: string) => {
+    async (provider: OAuthProviderName, code: string, state: string) => {
       setBusy(true);
       setError(null);
       try {
@@ -158,15 +157,12 @@ function LoginInner() {
     const state = params.get("state");
     if (!code || !state) return;
     const expected = window.sessionStorage.getItem(OAUTH_STATE_KEY);
-    const provider = window.sessionStorage.getItem(OAUTH_PROVIDER_KEY) as
-      | "google"
-      | "github"
-      | null;
+    const provider = window.sessionStorage.getItem(OAUTH_PROVIDER_KEY) as OAuthProviderName | null;
     if (!provider) {
       setError("This sign-in link is missing its provider. Start again from the login page.");
       return;
     }
-    if (expected && expected !== state) {
+    if (expected !== state) {
       // The state we minted does not match the one that came back: refuse.
       setError("The sign-in response did not match this browser session. Start again.");
       return;
@@ -174,7 +170,7 @@ function LoginInner() {
     void finishOAuth(provider, code, state);
   }, [params, finishOAuth]);
 
-  async function startOAuth(provider: "google" | "github") {
+  async function startOAuth(provider: OAuthProviderName) {
     setBusy(true);
     setError(null);
     try {
@@ -493,8 +489,7 @@ function LoginInner() {
               {mode === "login" && configuredOAuth.length === 0 && (
                 <p className="mt-3 flex items-start gap-1.5 text-2xs leading-relaxed text-slate-600">
                   <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
-                  Google and GitHub sign-in are not configured on this deployment. Password sign-in
-                  works as normal.
+                  Password sign-in is available.
                 </p>
               )}
             </>

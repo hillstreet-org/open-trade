@@ -215,16 +215,8 @@ def auto_trade_status(
     return {
         "enabled": bool(values.get("auto_trade_enabled")),
         "interval_seconds": int(values.get("auto_trade_interval_seconds", 900) or 900),
-        "symbols": [
-            s.strip().upper()
-            for s in str(values.get("auto_trade_symbols") or "").split(",")
-            if s.strip()
-        ],
-        "active_symbols": [
-            s.strip().upper()
-            for s in str(values.get("auto_trade_active_symbols") or "").split(",")
-            if s.strip()
-        ],
+        "symbols": auto_trade.configured_symbols(values),
+        "active_symbols": auto_trade.active_symbols(values),
         "all_in": bool(values.get("auto_trade_all_in", True)),
         "strategy": "buy_low_sell_high",
         "band_pct": float(values.get("auto_trade_band_pct", 1.0) or 1.0),

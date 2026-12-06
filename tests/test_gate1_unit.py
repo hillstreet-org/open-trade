@@ -189,18 +189,18 @@ def test_weighted_average_cost_across_two_buys():
     p.apply_buy("BTCUSDT", Decimal("0.1"), Decimal("64000"), Decimal("6.4"))
     pos = p.positions["BTCUSDT"]
     assert pos.quantity == Decimal("0.2")
-    # (6000 + 6400) / 0.2 = 62000
-    assert pos.average_cost == Decimal("62000.00")
+    # Include both entry fees in the weighted cost basis.
+    assert pos.average_cost == Decimal("62062.00")
 
 
 def test_sell_books_realized_pnl_net_of_fee():
     p = Portfolio(cash=Decimal("10000"), initial_capital=Decimal("10000"))
     p.apply_buy("BTCUSDT", Decimal("0.1"), Decimal("60000"), Decimal("6"))
     net, pnl = p.apply_sell("BTCUSDT", Decimal("0.1"), Decimal("66000"), Decimal("6.6"))
-    # proceeds 6600 - fee 6.6 = 6593.4 ; pnl = (66000-60000)*0.1 - 6.6 = 593.4
+    # Net proceeds are 6593.40 and the entry cost including its fee is 6006.00.
     assert net == Decimal("6593.40")
-    assert pnl == Decimal("593.40")
-    assert p.realized_pnl == Decimal("593.40")
+    assert pnl == Decimal("587.40")
+    assert p.realized_pnl == Decimal("587.40")
 
 
 def test_sell_more_than_held_raises():
@@ -229,7 +229,7 @@ def test_closing_position_zeroes_average_cost():
 def test_unrealized_pnl_uses_mark_price():
     p = Portfolio(cash=Decimal("10000"), initial_capital=Decimal("10000"))
     p.apply_buy("BTCUSDT", Decimal("0.1"), Decimal("60000"), Decimal("6"))
-    assert p.unrealized_pnl({"BTCUSDT": Decimal("70000")}) == Decimal("1000.00")
+    assert p.unrealized_pnl({"BTCUSDT": Decimal("70000")}) == Decimal("994.00")
 
 
 def test_equity_reconciles_cash_plus_positions():

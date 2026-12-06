@@ -493,11 +493,11 @@ def test_enqueue_is_idempotent(client, trader):
 
 
 def test_auto_trade_symbols_are_parsed_and_normalised():
-    from app.services.auto_trade import _symbols
+    from app.services.auto_trade import configured_symbols
 
-    assert _symbols({"auto_trade_symbols": "btcusdt, ethusdt"}) == ["BTCUSDT", "ETHUSDT"]
-    assert _symbols({"auto_trade_symbols": ["BTCUSDT"]}) == ["BTCUSDT"]
-    assert _symbols({}) == []
+    assert configured_symbols({"auto_trade_symbols": "btcusdt, ethusdt"}) == ["BTCUSDT", "ETHUSDT"]
+    assert configured_symbols({"auto_trade_symbols": ["BTCUSDT"]}) == ["BTCUSDT"]
+    assert configured_symbols({}) == []
 
 
 # ---------------------------------------------------------------------------
@@ -732,3 +732,61 @@ def test_cycle_converts_candle_floats_before_the_signal():
     src = inspect.getsource(auto_trade.run_cycle_for_user)
     assert "Decimal(str(c.close))" in src, "candle closes must be converted to Decimal"
     assert "Decimal(str(await market.get_price(symbol)))" in src, "price must be converted to Decimal"
+
+
+def test_auto_trade_completes_buy_then_full_sell(client, trader):
+    import asyncio
+    from types import SimpleNamespace
+
+    from app.db import SessionLocal
+    from app.services import auto_trade
+
+    class SignalMarket:
+        price = 60000.0
+
+        async def get_price(self, symbol):
+            return self.price
+
+        async def get_candles(self, symbol, interval, limit):
+            return [SimpleNamespace(close=65000.0, is_closed=True)] * 5 + [
+                SimpleNamespace(close=self.price, is_closed=True)
+            ]
+
+    headers = trader["headers"]
+    for key, value in [
+        ("auto_trade_enabled", True),
+        ("auto_trade_all_in", False),
+        ("auto_trade_active_symbols", "BTCUSDT"),
+    ]:
+        response = client.put("/api/v1/settings", json={"key": key, "value": value}, headers=headers)
+        assert response.status_code == 200, response.text
+
+    market = SignalMarket()
+    for price, action in [(60000.0, "buy"), (70000.0, "sell")]:
+        market.price = price
+        with SessionLocal() as db:
+            result = asyncio.run(
+                auto_trade.run_cycle_for_user(
+                    db, user_id=trader["user"]["id"], market=market, force=True
+                )
+            )
+            db.commit()
+        assert result.executed == 1, result.to_dict()
+        assert result.decisions[0]["action"] == action
+
+    assert client.get("/api/v1/portfolio", headers=headers).json()["positions"] == []
+
+
+
+def test_auto_trade_respects_an_empty_active_selection(client, trader):
+    headers = trader["headers"]
+    for key, value in [("auto_trade_enabled", True), ("auto_trade_active_symbols", "")]:
+        response = client.put("/api/v1/settings", json={"key": key, "value": value}, headers=headers)
+        assert response.status_code == 200, response.text
+
+    status = client.get("/api/v1/agent/auto-trade", headers=headers).json()
+    assert "BTCUSDT" in status["symbols"]
+    assert status["active_symbols"] == []
+    result = client.post("/api/v1/agent/auto-trade/run", headers=headers).json()
+    assert result["ran"] is False
+    assert result["executed"] == 0

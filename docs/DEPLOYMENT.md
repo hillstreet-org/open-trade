@@ -143,16 +143,18 @@ select count(*) from information_schema.tables where table_schema = 'public';
 ## 5. Cloudflare Pages
 
 - Project: `open-trade-web`
-- Build command: `npm ci && npm run build`
-- Build output: `apps/web/out`
 - Root directory: `apps/web`
-- Environment: `NEXT_PUBLIC_API_BASE_URL` = the Railway API origin
+- Build command: `npm ci && npm run build -- --webpack`
+- Build output directory: `out`
+- Build variables: `OPEN_TRADE_PAGES_EXPORT=1` and `NEXT_PUBLIC_API_URL` set to the HTTPS API URL including `/api/v1`.
 
-`apps/web/wrangler.toml` sets the security headers (HSTS, `X-Frame-Options`,
-`nosniff`, referrer policy) and immutable caching for `/_next/static/*`.
+Pages reads `out/_headers`, copied from `apps/web/public/_headers` by Next.js.
+The API and scheduler run separately. The Railway web image continues to use
+Next.js standalone output by default.
 
-After the first deploy, add the Pages domain to `OPEN_TRADE_CORS_ORIGINS` on
-Railway and redeploy the API.
+Validate API health and an authenticated dashboard request before switching
+traffic. Add the exact Pages origin to `OPEN_TRADE_CORS_ORIGINS` on the API,
+and configure the approved OAuth callback before testing Google sign-in.
 
 ## 6. Release flow
 
@@ -197,3 +199,105 @@ checks health, and opens an incident issue. It never rewrites history.
 - [ ] A `trader` calling `GET /api/v1/audit` gets **403**
 - [ ] 11 rapid login attempts return **429** with `Retry-After`
 - [ ] Frontend loads and reaches the API (no CORS error in the console)
+
+## Recover an InsForge Open Trade database
+
+Use a trusted PostgreSQL dump and an empty destination schema. The shared
+InsForge dump includes provider and other application schemas. Extract the
+Open Trade schema to a private file outside the repository:
+
+```bash
+python scripts/extract_open_trade_backup.py /path/to/backup.sql.gz /private/path/open_trade.sql
+psql "$OPEN_TRADE_RESTORE_DSN" -X -v ON_ERROR_STOP=1 --single-transaction -f /private/path/open_trade.sql
+```
+
+The destination needs the source dump's owner and grant roles, an
+`auth.jwt()` function for the imported RLS policies, and `pgcrypto` functions
+accessible in `public` for the imported secret resolver. Check the destination
+provider's equivalents in a rehearsal first. Keep `open_trade` out of exposed
+Data API schemas. The restore creates the schema and fails if it already exists.
+The restore DSN uses a PostgreSQL client URL, without the SQLAlchemy
+`+psycopg` suffix.
+
+Compare source and restored table counts before applying Alembic through the API
+release, using `OPEN_TRADE_DB_SCHEMA=open_trade`. Keep the existing
+`OPEN_TRADE_SECRETS_KEY` available for encrypted rows and preserve the
+API and worker state volumes if they are recoverable. They contain paper
+simulation state outside the PostgreSQL dump.
+
+Validate the API, an authenticated portfolio read, and a single healthy
+scheduler against the restored database before updating the dashboard origin.
+
+## Auth0 sign-in
+
+Create or reuse a Regular Web Application in the Auth0 tenant. Enable the
+authorization-code grant and RS256 signing. Add the public dashboard's exact
+`/login` URL to **Allowed Callback URLs**. The static dashboard returns the
+authorization code to FastAPI, which performs the exchange and validates the
+Auth0 ID token. Set these API environment variables:
+
+- `OPEN_TRADE_OAUTH_AUTH0_ISSUER` to the tenant's HTTPS issuer, including its trailing slash.
+- `OPEN_TRADE_OAUTH_AUTH0_CLIENT_ID` and `OPEN_TRADE_OAUTH_AUTH0_CLIENT_SECRET` from the Auth0 application.
+- `OPEN_TRADE_OAUTH_REDIRECT_URI` to the same registered `/login` callback.
+
+Store the client secret on the API server. Use separate Auth0 applications for
+local and production callbacks. On an account already restored from backup,
+sign in using its existing method, then select **Link Auth0** in the profile.
+Auth0 sign-in never attaches a new identity to an existing account by email.
+An existing account's app-level MFA requirements still apply. Validate a new
+sign-in and an existing-account link on the final dashboard origin before
+changing production callbacks.
+
+## Cloudflare migration boundary
+
+Pages serves the static dashboard and R2 can hold objects. The existing
+FastAPI process, its PostgreSQL schema, and the standalone scheduler need
+a backend runtime and a PostgreSQL database. Hyperdrive can connect to an
+existing PostgreSQL server, while D1 uses SQLite semantics. A Workers and
+D1 replacement requires porting the database access, transaction behavior,
+scheduler and API, then comparing restored data and results against PostgreSQL.
+Running the existing containers on Cloudflare requires Workers Paid.
+
+## Run the backend on an existing Docker host
+
+A host you already operate can run PostgreSQL and the API scheduler without
+a new hosting subscription. Cloudflare Pages serves the dashboard, and a
+named Cloudflare Tunnel routes the API hostname to `http://api:8000`. This
+requires an always-on Docker host and a hostname in your Cloudflare account.
+The host and any domain registration are separate from Cloudflare's free
+Pages and Tunnel tiers.
+
+1. Copy `deploy/self-hosted/compose.env.example` and `api.env.example` to
+   `compose.env` and `api.env` in that directory. Use the API image digest
+   from a verified Docker Hub release. Supply a URL-safe database password.
+   Keep the original encryption key for restored ciphertext. Set CORS to the
+   exact dashboard origin, set the Auth0 callback to its `/login` URL, and
+   supply the Composio key and Sentry DSN to the API only.
+2. Start only PostgreSQL. On a fresh database, stream the initialization SQL
+   to create the roles and functions needed by the scoped InsForge dump.
+
+   ```bash
+   docker compose --env-file deploy/self-hosted/compose.env -f compose.self-hosted.yml up -d --wait db
+   docker compose --env-file deploy/self-hosted/compose.env -f compose.self-hosted.yml exec -T db \
+     psql -X -U postgres -d open_trade -v ON_ERROR_STOP=1 --single-transaction \
+     < deploy/self-hosted/postgres-bootstrap.sql
+   docker compose --env-file deploy/self-hosted/compose.env -f compose.self-hosted.yml exec -T db \
+     psql -X -U postgres -d open_trade -v ON_ERROR_STOP=1 --single-transaction \
+     < /private/path/open_trade.sql
+   ```
+
+   Compare the restored table counts and migrate the saved simulation state
+   into the `state` volume before starting the API. The API release applies
+   Alembic at startup and runs one scheduler in the API process.
+
+3. Start and verify the API before publishing any hostname.
+
+   ```bash
+   docker compose --env-file deploy/self-hosted/compose.env -f compose.self-hosted.yml up -d --wait api
+   ```
+
+4. Create a named tunnel with the API hostname routed to `http://api:8000`
+   and store its token in `compose.env`. Start the `edge` profile, verify
+   public API readiness, and set the Pages build's API URL to that hostname
+   with `/api/v1`. Test Auth0 sign-in, the authenticated Composio health
+   endpoint, and Sentry event delivery before switching production traffic.

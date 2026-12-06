@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
+from open_trade_simulation.money import q2
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -73,7 +74,7 @@ class AutoTradeResult:
         }
 
 
-def _symbols(values: dict) -> list[str]:
+def configured_symbols(values: dict) -> list[str]:
     raw = values.get("auto_trade_symbols") or ""
     if isinstance(raw, list):
         items = raw
@@ -82,16 +83,16 @@ def _symbols(values: dict) -> list[str]:
     return [s.strip().upper() for s in items if str(s).strip()]
 
 
-def _active_symbols(values: dict) -> list[str]:
+def active_symbols(values: dict) -> list[str]:
     """Symbols the loop may actually trade.
 
     ``auto_trade_symbols`` is the configured universe; ``auto_trade_active_symbols``
     is the subset switched on. Keeping them separate is what lets SOL/USDT sit
     configured-but-idle until someone turns it on, without editing code.
     """
-    configured = _symbols(values)
+    configured = configured_symbols(values)
     active_raw = values.get("auto_trade_active_symbols")
-    if not active_raw:
+    if active_raw is None:
         return configured
     active = {
         s.strip().upper()
@@ -122,18 +123,10 @@ def _band_pct(values: dict) -> Decimal:
 
 
 def buy_low_sell_high_signal(
-<<<<<<< HEAD
     closes: list[Decimal], *, band_pct: Decimal) -> tuple[str, Decimal, Decimal]:
     """Classify the latest close against its recent mean.
 
     Returns ``(action, deviation_pct, mean)`` where action is ``buy``, ``sell`b
-=======
-    closes: list[Decimal], *, band_pct: Decimal
-) -> tuple[str, Decimal, Decimal]:
-    """Classify the latest close against its recent mean.
-
-    Returns ``(action, deviation_pct, mean)`` where action is ``buy``, ``sell``
->>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
     or ``hold``. Deliberately simple and explainable: a paper-trading strategy
     should be auditable, not a black box. The mean is the reference; a close
     more than ``band_pct`` below it is "low", more than ``band_pct`` above it is
@@ -271,7 +264,10 @@ async def run_cycle_for_user(
         db.flush()
         return result
 
-    symbols = _active_symbols(values) or ["BTCUSDT", "ETHUSDT"]
+    symbols = active_symbols(values)
+    if not symbols:
+        result.reason = "no active auto-trade symbols"
+        return result
     all_in = _all_in(values)
     lookback = _lookback(values)
     band = _band_pct(values)
@@ -280,22 +276,18 @@ async def run_cycle_for_user(
         # Re-check the per-order gate with the user's own limits. The
         # orchestrator already filters, but the gate is the authority.
         equity = engine.snapshot({proposal.symbol: price}).equity
-        notional = abs(equity * proposal.target_weight)
         open_positions = sum(1 for p in engine.portfolio.positions.values() if p.is_open)
-<<<<<<< HEAD
         # Pass the side and the position being traded so the gate can tell a
         # risk-reducing sell from a risk-increasing buy (see RiskEngine).
         held = engine.portfolio.position(proposal.symbol)
+        current_notional = q2(held.quantity * price)
+        notional = abs(q2(equity * proposal.target_weight) - current_notional)
         check = risk.pre_trade_check(
             equity=equity,
             order_notional=notional,
             open_positions=open_positions,
             side=proposal.action,
-            current_position_notional=abs(held.quantity * price),
-=======
-        check = risk.pre_trade_check(
-            equity=equity, order_notional=notional, open_positions=open_positions
->>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
+            current_position_notional=current_notional,
         )
         if not check.passed:
             raise ValueError(check.message)
@@ -341,10 +333,10 @@ async def run_cycle_for_user(
         # fail the risk gate, so the loop would never trade at all. The limit is
         # the authority; all-in means "as much as the limit permits".
         if action == "buy" and not held:
-            if all_in:
-                target_weight = min(Decimal("1"), params.max_position_pct / Decimal("100"))
-            else:
-                target_weight = Decimal("0.5")
+            target_weight = min(
+                Decimal("1") if all_in else Decimal("0.5"),
+                params.max_position_pct / Decimal("100"),
+            )
         elif action == "sell" and held:
             target_weight = Decimal("0")
         else:

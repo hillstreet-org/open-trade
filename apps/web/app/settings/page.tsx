@@ -19,6 +19,8 @@ export default function SettingsPage() {
   const [saved, setSaved] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<Record<string, string>>({});
   const [running, setRunning] = useState(false);
+  const [autoSaving, setAutoSaving] = useState(false);
+  const [autoError, setAutoError] = useState<string | null>(null);
   const [runResult, setRunResult] = useState<AutoTradeResult | null>(null);
 
   const load = useCallback(async () => {
@@ -62,6 +64,19 @@ export default function SettingsPage() {
         ...prev,
         [field.key]: err instanceof Error ? err.message : String(err),
       }));
+    }
+  }
+
+  async function saveAutoTrade(key: string, value: boolean | string) {
+    setAutoSaving(true);
+    setAutoError(null);
+    try {
+      await api.saveSetting(key, value);
+      setAutoTrade(await api.autoTradeStatus());
+    } catch (err) {
+      setAutoError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAutoSaving(false);
     }
   }
 
@@ -187,12 +202,22 @@ export default function SettingsPage() {
                         {Math.round(autoTrade.interval_seconds / 60)} min
                       </span>
                     </div>
-                    <div className="flex justify-between gap-2 border-b border-ink-800/60 pb-1.5">
-                      <span className="text-slate-600">Symbols</span>
-                      <span className="num text-slate-300">
-                        {autoTrade.symbols.join(", ") || "—"}
-                      </span>
-                    </div>
+                    <fieldset className="space-y-2" disabled={autoSaving || running}>
+                      <legend className="label">Automated markets</legend>
+                      <div className="flex flex-wrap gap-3">
+                        {autoTrade.symbols.map((symbol) => (
+                          <label className="flex items-center gap-1.5" key={symbol}>
+                            <input type="checkbox" checked={autoTrade.active_symbols.includes(symbol)}
+                              onChange={(event) => {
+                                const active = autoTrade.active_symbols.filter((item) => item !== symbol);
+                                if (event.target.checked) active.push(symbol);
+                                void saveAutoTrade("auto_trade_active_symbols", active.join(","));
+                              }} />
+                            {symbol.replace(/USDT$/, "/USDT")}
+                          </label>
+                        ))}
+                      </div>
+                    </fieldset>
                     <div className="flex justify-between gap-2 border-b border-ink-800/60 pb-1.5">
                       <span className="text-slate-600">Last cycle</span>
                       <span className="num text-slate-300">
@@ -205,20 +230,19 @@ export default function SettingsPage() {
                         {autoTrade.last_event_status ?? "—"}
                       </span>
                     </div>
+                    <button className="btn mr-2 mt-1" disabled={autoSaving || running}
+                      onClick={() => void saveAutoTrade("auto_trade_enabled", !autoTrade.enabled)}>
+                      {autoTrade.enabled ? "Pause paper automation" : "Enable paper automation"}
+                    </button>
                     <button
                       className="btn btn-primary mt-1"
                       onClick={() => void runNow()}
-                      disabled={running || !autoTrade.enabled}
+                      disabled={running || autoSaving || !autoTrade.enabled || !autoTrade.active_symbols.length}
                     >
                       <Play className="h-3.5 w-3.5" />
                       {running ? "Running…" : "Run one cycle now"}
                     </button>
-                    {!autoTrade.enabled && (
-                      <p className="text-2xs text-slate-600">
-                        Turn on <code className="num">auto_trade_enabled</code> to let the
-                        scheduler run cycles on its own.
-                      </p>
-                    )}
+                    {autoError && <p role="alert" className="text-danger">{autoError}</p>}
                     {runResult && (
                       <div className="mt-2 rounded-lg border border-ink-700/60 bg-ink-900/40 px-3 py-2 text-2xs leading-relaxed">
                         <p className="text-slate-300">
@@ -253,15 +277,9 @@ export default function SettingsPage() {
                       ["Version", health.version],
                       ["Environment", health.environment],
                       ["Uptime", `${Math.round(health.uptime_seconds / 60)} min`],
-<<<<<<< HEAD
                       ["Database", health.database.ok ? "ok" : "down"],
                       ["Market feed", String(health.market_data.level ?? "—")],
                       ["Scheduler", health.scheduler.enabled ? "enabled" : "disabled"],
-=======
-                      ["Database", String(health.database.status ?? "—")],
-                      ["Market feed", String(health.market_data.level ?? "—")],
-                      ["Scheduler", health.scheduler.running ? "running" : "stopped"],
->>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
                       ["Agent queue", `${health.agent_queue.queued ?? 0} queued`],
                     ].map(([k, v]) => (
                       <div

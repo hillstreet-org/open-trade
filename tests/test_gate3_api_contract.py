@@ -109,7 +109,6 @@ def test_health_endpoint_contract(client, state_dir):
     assert body["status"] in ("ok", "degraded")
     assert "database" in body and "market_data" in body
     assert body["trading_mode"] == "paper"
-<<<<<<< HEAD
     # The probe must report a measured round-trip, not a hardcoded 0.
     # A range check alone cannot tell a measurement from a constant, because 0
     # is itself a valid latency. The old hardcoded `latency_ms = 0` was an
@@ -145,8 +144,6 @@ def test_health_latency_is_measured_not_hardcoded(client, state_dir, monkeypatch
     body = client.get("/api/v1/health").json()
     # Two perf_counter() calls, 0.25 s apart -> 250.0 ms.
     assert body["database"]["latency_ms"] == 250.0
-=======
->>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
 
 
 def test_liveness_and_readiness(client, state_dir):
@@ -291,3 +288,37 @@ def test_money_fields_are_strings(client, trader, state_dir, path):
         for key in ("cash", "equity", "quantity", "average_cost", "price", "fee"):
             if key in row and row[key] is not None:
                 assert isinstance(row[key], str), f"{path}.{key} is not a string"
+
+
+def test_marketplace_swaps_usdt_to_btc_and_back(client, trader, state_dir):
+    headers = trader["headers"]
+    portfolio_url = "/api/v1/portfolio"
+    initial = client.get(portfolio_url, headers=headers).json()
+    buy = {"symbol": "BTCUSDT", "side": "buy", "quote_budget": "2.00"}
+
+    quote = client.post(f"{portfolio_url}/cost-preview", json=buy, headers=headers)
+    assert quote.status_code == 200, quote.text
+    assert Decimal(quote.json()["quantity"]) > 0
+    assert Decimal(quote.json()["notional"]) + Decimal(quote.json()["fee"]) <= Decimal("2")
+    assert client.get(portfolio_url, headers=headers).json()["cash"] == initial["cash"]
+
+    bought = client.post(f"{portfolio_url}/orders", json=buy, headers=headers)
+    assert bought.status_code == 201, bought.text
+    assert bought.json()["status"] == "filled", bought.json()
+    holding = client.get(portfolio_url, headers=headers).json()
+    assert holding["positions"][0]["symbol"] == "BTCUSDT"
+    assert Decimal("0") < Decimal(initial["cash"]) - Decimal(holding["cash"]) <= Decimal("2")
+
+    sell = {"symbol": "BTCUSDT", "side": "sell", "quantity": holding["positions"][0]["quantity"]}
+    sold = client.post(f"{portfolio_url}/orders", json=sell, headers=headers)
+    assert sold.status_code == 201, sold.text
+    assert sold.json()["status"] == "filled", sold.json()
+    final = client.get(portfolio_url, headers=headers).json()
+    assert final["positions"] == []
+    assert Decimal(final["cash"]) > Decimal(holding["cash"])
+
+    invalid = client.post(
+        f"{portfolio_url}/orders", json={**buy, "quote_budget": "999999.00"}, headers=headers
+    )
+    assert invalid.status_code == 422
+    assert client.get(portfolio_url, headers=headers).json()["cash"] == final["cash"]

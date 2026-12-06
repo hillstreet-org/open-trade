@@ -11,7 +11,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 
 class ORMModel(BaseModel):
@@ -204,12 +204,27 @@ class PortfolioOut(BaseModel):
     trading_mode: str = "paper"
 
 
-class OrderCreate(BaseModel):
+class MarketOrderAmount(BaseModel):
     symbol: str
     side: Literal["buy", "sell"]
-    quantity: Decimal = Field(gt=0)
+    quantity: Decimal | None = Field(default=None, gt=0)
+    quote_budget: Decimal | None = Field(default=None, gt=0, max_digits=18, decimal_places=2)
     order_type: Literal["market", "limit"] = "market"
     limit_price: Decimal | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def validate_amount(self):
+        if (self.quantity is None) == (self.quote_budget is None):
+            raise ValueError("Provide exactly one quantity or USDT budget")
+        if self.quote_budget is not None and (
+            self.side != "buy" or self.order_type != "market"
+            or self.limit_price is not None or not self.symbol.upper().endswith("USDT")
+        ):
+            raise ValueError("USDT budgets are supported for market buys of USDT pairs")
+        return self
+
+
+class OrderCreate(MarketOrderAmount):
     client_order_id: str | None = Field(default=None, max_length=64)
     strategy_id: str | None = None
 
@@ -262,15 +277,12 @@ class LedgerEntryOut(ORMModel):
     created_at: datetime
 
 
-class CostPreviewRequest(BaseModel):
-    symbol: str
-    side: Literal["buy", "sell"]
-    quantity: Decimal = Field(gt=0)
-    order_type: Literal["market", "limit"] = "market"
-    limit_price: Decimal | None = None
+class CostPreviewRequest(MarketOrderAmount):
+    pass
 
 
 class CostPreviewOut(BaseModel):
+    quantity: str
     reference_price: str
     fill_price: str
     slippage_per_unit: str
@@ -615,7 +627,7 @@ class OAuthAuthorizeOut(BaseModel):
 
 
 class OAuthCallbackIn(BaseModel):
-    provider: Literal["google", "github"]
+    provider: Literal["google", "github", "auth0"]
     code: str = Field(min_length=1, max_length=2000)
     state: str = Field(min_length=1, max_length=200)
 

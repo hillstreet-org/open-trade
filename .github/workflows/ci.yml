@@ -41,15 +41,9 @@ jobs:
     name: Python lint & tests
     runs-on: ubuntu-latest
     steps:
-<<<<<<< HEAD
       - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v7
-=======
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
->>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
@@ -66,14 +60,18 @@ jobs:
       - name: Tests
         run: |
           mkdir -p reports
-          pytest packages apps/api agents tests -q --junitxml=reports/pytest.xml
+          # The QA and API conftests set different database and auth settings at import time.
+          status=0
+          pytest packages apps/api/tests agents -q --junitxml=reports/pytest-unit.xml || status=1
+          pytest tests -q --junitxml=reports/pytest-qa.xml || status=1
+          exit "$status"
 
       - name: Upload test report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: pytest-report
-          path: reports/pytest.xml
+          path: reports/pytest-*.xml
           if-no-files-found: ignore
 
   # ---------------------------------------------------------------------------
@@ -87,11 +85,7 @@ jobs:
     name: Workflow lint (actionlint)
     runs-on: ubuntu-latest
     steps:
-<<<<<<< HEAD
       - uses: actions/checkout@v7
-=======
-      - uses: actions/checkout@v4
->>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
 
       - name: Download actionlint
         run: |
@@ -108,15 +102,9 @@ jobs:
     name: Python security scans
     runs-on: ubuntu-latest
     steps:
-<<<<<<< HEAD
       - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v7
-=======
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
->>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
@@ -146,15 +134,9 @@ jobs:
       run:
         working-directory: apps/web
     steps:
-<<<<<<< HEAD
       - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v6
-=======
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
->>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -172,7 +154,6 @@ jobs:
       - name: Build
         run: npm run build
         env:
-<<<<<<< HEAD
           # The app reads NEXT_PUBLIC_API_URL (apps/web/lib/api.ts:
           # `process.env.NEXT_PUBLIC_API_URL`), and apps/web/Dockerfile passes
           # that same name. This step used to set NEXT_PUBLIC_API_BASE_URL,
@@ -182,18 +163,23 @@ jobs:
           # variable (docker-publish.yml uses it for the same build arg).
           NEXT_PUBLIC_API_URL: ${{ vars.PUBLIC_API_URL || 'http://localhost:8000/api/v1' }}
 
+      - name: Build and verify Cloudflare Pages export
+        env:
+          OPEN_TRADE_PAGES_EXPORT: "1"
+          NEXT_PUBLIC_API_URL: https://api.example.com/api/v1
+        run: |
+          npm run build -- --webpack
+          for route in login market trade settings; do
+            test -s "out/$route/index.html"
+          done
+          cmp public/_headers out/_headers
+
       - name: npm audit
         # `|| true` made this step unable to fail: a high-severity advisory in a
         # production dependency still reported success. The tree is clean today
         # (`npm audit --audit-level=high` -> 0 vulnerabilities), so the gate is
         # now blocking. No check is weakened - it can only now fail when it should.
         run: npm audit --audit-level=high
-=======
-          NEXT_PUBLIC_API_BASE_URL: ${{ vars.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000' }}
-
-      - name: npm audit
-        run: npm audit --audit-level=high || true
->>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
 
   # ---------------------------------------------------------------------------
   # Secret scanning
@@ -202,11 +188,7 @@ jobs:
     name: Secret scan
     runs-on: ubuntu-latest
     steps:
-<<<<<<< HEAD
       - uses: actions/checkout@v7
-=======
-      - uses: actions/checkout@v4
->>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
         with:
           fetch-depth: 0
 
@@ -238,15 +220,9 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     steps:
-<<<<<<< HEAD
       - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v7
-=======
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
->>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
@@ -275,11 +251,7 @@ jobs:
     name: Docker build
     runs-on: ubuntu-latest
     steps:
-<<<<<<< HEAD
       - uses: actions/checkout@v7
-=======
-      - uses: actions/checkout@v4
->>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
 
       - uses: docker/setup-buildx-action@v4
 
@@ -312,11 +284,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: [docker]
     steps:
-<<<<<<< HEAD
       - uses: actions/checkout@v7
-=======
-      - uses: actions/checkout@v4
->>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
 
       - uses: docker/setup-buildx-action@v4
 
@@ -352,7 +320,6 @@ jobs:
             fi
             code=$(curl -s -o /tmp/health.json -w '%{http_code}' \
               http://localhost:8000/api/v1/health || echo 000)
-<<<<<<< HEAD
             # HTTP 200 is NOT the health gate. `/health` answers 200 with
             # `status: "degraded"` whenever the database probe fails
             # (health.py: `overall = "ok" if db_ok else "degraded"`), so a
@@ -370,12 +337,6 @@ jobs:
               cat /tmp/health.json || true
               docker logs --tail 200 smoke || true
               exit 1
-=======
-            if [ "$code" = "200" ]; then
-              echo "Health returned 200 after ${i}s:"
-              cat /tmp/health.json
-              exit 0
->>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
             fi
             sleep 1
           done
@@ -392,6 +353,35 @@ jobs:
       - name: Stop container
         if: always()
         run: docker rm -f smoke || true
+
+      - name: Verify the self-hosted PostgreSQL and API stack
+        run: |
+          set -euo pipefail
+          umask 077
+          export OPEN_TRADE_API_IMAGE=open-trade-api:smoke
+          export OPEN_TRADE_DB_PASSWORD="$(openssl rand -hex 24)"
+          export OPEN_TRADE_API_ENV_FILE="$(mktemp)"
+          compose() { docker compose -p open-trade-ci -f compose.self-hosted.yml "$@"; }
+          cleanup() {
+            compose down --volumes || true
+            rm -f "$OPEN_TRADE_API_ENV_FILE"
+          }
+          trap cleanup EXIT
+          {
+            printf 'OPEN_TRADE_JWT_SECRET=%s\n' "$(openssl rand -hex 32)"
+            printf 'OPEN_TRADE_SECRETS_KEY=%s\n' "$(openssl rand -base64 32)"
+            printf '%s\n' 'OPEN_TRADE_CORS_ORIGINS=["https://dashboard.example.com"]'
+            printf '%s\n' OPEN_TRADE_MARKET_ENABLE_WS=false OPEN_TRADE_ANALYTICS_JOBS_ENABLED=false
+          } > "$OPEN_TRADE_API_ENV_FILE"
+          compose --profile edge config --quiet
+          compose up -d --wait --wait-timeout 90 db
+          compose exec -T db psql -X -U postgres -d open_trade -v ON_ERROR_STOP=1 --single-transaction \
+            < deploy/self-hosted/postgres-bootstrap.sql
+          if ! compose up -d --wait --wait-timeout 120 api; then
+            compose logs --tail 100 api
+            exit 1
+          fi
+          compose exec -T api curl -fsS http://127.0.0.1:8000/api/v1/health/ready
 
   # ---------------------------------------------------------------------------
   # Single required status check for branch protection

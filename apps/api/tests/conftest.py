@@ -23,6 +23,8 @@ os.environ.setdefault("OPEN_TRADE_ENVIRONMENT", "test")
 os.environ["OPEN_TRADE_DATABASE_URL"] = f"sqlite+pysqlite:///{_TMP_ROOT / 'test.db'}"
 os.environ["OPEN_TRADE_STATE_DIR"] = str(_TMP_ROOT / "state")
 os.environ["OPEN_TRADE_SCHEDULER_ENABLED"] = "false"
+os.environ["OPEN_TRADE_ANALYTICS_JOBS_ENABLED"] = "false"
+os.environ["OPEN_TRADE_RATE_LIMIT_ENABLED"] = "false"
 os.environ["OPEN_TRADE_MARKET_ENABLE_WS"] = "false"
 os.environ["OPEN_TRADE_JWT_SECRET"] = "test-secret-not-a-production-value-0123456789"
 os.environ["OPEN_TRADE_LOG_LEVEL"] = "WARNING"

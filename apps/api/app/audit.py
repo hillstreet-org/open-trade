@@ -124,7 +124,6 @@ def record_audit(
     return row
 
 
-<<<<<<< HEAD
 def verify_chain(db: Session, *, page_size: int = 1_000) -> dict[str, Any]:
     """Walk the **whole** chain and report the first inconsistency.
 
@@ -208,44 +207,6 @@ def verify_chain(db: Session, *, page_size: int = 1_000) -> dict[str, Any]:
         }
 
     return {"valid": True, "checked": checked, "broken_at": None, "message": "chain intact"}
-=======
-def verify_chain(db: Session, *, limit: int = 10_000) -> dict[str, Any]:
-    """Walk the chain and report the first inconsistency."""
-    rows = list(db.scalars(select(AuditLog).order_by(AuditLog.seq.asc()).limit(limit)))
-    if not rows:
-        return {"valid": True, "checked": 0, "broken_at": None, "message": "empty chain"}
-
-    expected_prev = GENESIS_HASH
-    for row in rows:
-        if row.prev_hash != expected_prev:
-            return {
-                "valid": False,
-                "checked": len(rows),
-                "broken_at": row.seq,
-                "message": f"prev_hash mismatch at seq {row.seq}",
-            }
-        payload = _payload_for(
-            seq=row.seq,
-            user_id=row.user_id,
-            actor=row.actor,
-            action=row.action,
-            resource_type=row.resource_type,
-            resource_id=row.resource_id,
-            outcome=row.outcome,
-            detail=row.detail,
-            created_at=row.created_at,
-        )
-        if _compute_hash(row.prev_hash, payload) != row.hash:
-            return {
-                "valid": False,
-                "checked": len(rows),
-                "broken_at": row.seq,
-                "message": f"hash mismatch at seq {row.seq} (row was modified)",
-            }
-        expected_prev = row.hash
-
-    return {"valid": True, "checked": len(rows), "broken_at": None, "message": "chain intact"}
->>>>>>> bd72f3f (chore(deps-dev): bump tailwindcss from 3.4.19 to 4.3.5 in /apps/web)
 
 
 def audit_count(db: Session) -> int:
