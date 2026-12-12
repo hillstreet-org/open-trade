@@ -38,6 +38,9 @@ body {
   .panel {
     @apply rounded-xl border border-ink-700/70 bg-ink-900/80 shadow-panel;
   }
+  .glass {
+    @apply rounded-2xl border border-white/10 bg-white/[0.04] shadow-2xl backdrop-blur-md;
+  }
   .panel-head {
     @apply flex items-center justify-between gap-3 border-b border-ink-700/60 px-4 py-3;
   }
