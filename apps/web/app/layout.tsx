@@ -1,7 +1,6 @@
-import { ClerkProvider } from "@clerk/nextjs";
 import type { Metadata } from "next";
 
-import { PUBLIC_SITE_URL, SIGN_IN_URL } from "@/lib/domains";
+import { ClerkProviderClient } from "@/components/clerk-provider";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -20,14 +19,5 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   // keeps working, so local development needs no Clerk instance.
   const publishableKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
   if (!publishableKey) return page;
-  return (
-    <ClerkProvider
-      publishableKey={publishableKey}
-      signInUrl={SIGN_IN_URL}
-      signUpUrl={SIGN_IN_URL}
-      afterSignOutUrl={PUBLIC_SITE_URL}
-    >
-      {page}
-    </ClerkProvider>
-  );
+  return <ClerkProviderClient publishableKey={publishableKey}>{page}</ClerkProviderClient>;
 }
