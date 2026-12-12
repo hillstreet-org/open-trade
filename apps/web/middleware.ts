@@ -1,7 +1,12 @@
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 import { NextResponse, type NextRequest } from "next/server";
 
-import { isPublicAuthAliasRoute, isPublicLandingRoute } from "@/lib/domains";
+import {
+  SIGN_IN_URL,
+  isPublicAuthAliasRoute,
+  isPublicLandingRoute,
+  publicHostLoginRedirect,
+} from "@/lib/domains";
 
 const isPublicRoute = createRouteMatcher([
   "/login(.*)",
@@ -16,6 +21,14 @@ const SAFE_AGENT_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const withClerk = clerkMiddleware(
   async (auth, request) => {
     const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
+    // Single canonical login on the app host: apex /login redirects there
+    // (preserving ?redirect_url=...) instead of serving a second login page.
+    const loginRedirect = publicHostLoginRedirect(
+      host,
+      request.nextUrl.pathname,
+      request.nextUrl.search,
+    );
+    if (loginRedirect) return NextResponse.redirect(loginRedirect);
     const publicLanding =
       isPublicLandingRoute(host, request.nextUrl.pathname) ||
       isPublicAuthAliasRoute(host, request.nextUrl.pathname);
@@ -35,7 +48,9 @@ const withClerk = clerkMiddleware(
 
     return NextResponse.next();
   },
-  { poppy: true },
+  // signInUrl is required: without it auth.protect() rewrites to Clerk's
+  // internal /clerk_* path, which has no route in this app and 404s.
+  { poppy: true, signInUrl: SIGN_IN_URL },
 );
 
 /**
