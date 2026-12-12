@@ -18,7 +18,7 @@ Paper trading only. No live order path exists in this codebase.
 
 | Thing | Where it comes from |
 | --- | --- |
-| GitHub repo | `hillstreet-ph/open-trade` (private) |
+| GitHub repo | `hillstreet-org/open-trade` (private) |
 | Railway project | `open-trade`, services `api` and `worker` |
 | Supabase project | dedicated to Open Trade — **not** `open-platform` / `open-operations` |
 | Cloudflare Pages project | `open-trade-web` |
