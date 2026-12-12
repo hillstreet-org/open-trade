@@ -30,6 +30,12 @@ Domains are names, not infrastructure identifiers; do not rename
 - Sign-in / sign-up: `https://app.hoopstreet.space/login`
 - Public alias: `https://hoopstreet.space/signin?callback=/trade`
   (redirects to app login with a safe relative callback only)
+- Signup aliases: `https://hoopstreet.space/signup` and
+  `https://app.hoopstreet.space/signup?callback=/trade`
+  (same safe redirect to the Clerk login page)
+- Fleet standard: this apex-landing + app-subdomain + Clerk setup is the
+  reference pattern for all apps; each app keeps its own project/domains.
+  `open-box` URLs are never used for `open-trade`.
 - After sign-in / sign-up: `https://app.hoopstreet.space`
 - After sign-out: `https://hoopstreet.space`
 - Clerk Frontend API: `https://clerk.hoopstreet.space`
