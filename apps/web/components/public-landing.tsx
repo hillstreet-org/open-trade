@@ -1,4 +1,4 @@
-import { APP_URL, GET_STARTED_URL, SIGN_IN_URL } from "@/lib/domains";
+import { APP_SIGNUP_URL, APP_URL, GET_STARTED_URL, SIGN_IN_URL } from "@/lib/domains";
 
 export function PublicLandingPage() {
   return (
@@ -25,7 +25,7 @@ export function PublicLandingPage() {
           <a className="btn btn-primary" href={GET_STARTED_URL}>
             Get started
           </a>
-          <a className="btn" href={SIGN_IN_URL}>
+          <a className="btn" href={APP_SIGNUP_URL}>
             Create account
           </a>
           <a className="btn" href={SIGN_IN_URL}>

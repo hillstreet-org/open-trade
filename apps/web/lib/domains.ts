@@ -14,6 +14,8 @@ export const APP_URL = cleanUrl(
 );
 export const SIGN_IN_URL = `${APP_URL}/login`;
 export const SIGNIN_ALIAS_URL = `${PUBLIC_SITE_URL}/signin`;
+export const SIGNUP_ALIAS_URL = `${PUBLIC_SITE_URL}/signup`;
+export const APP_SIGNUP_URL = `${APP_URL}/signup`;
 export const GET_STARTED_URL = SIGN_IN_URL;
 export const APP_AUTH_CALLBACK_URL = `${APP_URL}/api/auth/callback`;
 export const CLERK_GOOGLE_CALLBACK_URL =
@@ -49,7 +51,8 @@ export function isPublicAuthAliasRoute(
   host: string | null | undefined,
   pathname: string,
 ): boolean {
-  return isPublicHost(host) && pathname === "/signin";
+  if (pathname !== "/signin" && pathname !== "/signup") return false;
+  return isPublicHost(host) || isAppHost(host);
 }
 
 export function safeCallbackPath(input: string | null | undefined): string {

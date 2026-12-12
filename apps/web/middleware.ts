@@ -6,6 +6,7 @@ import { isPublicAuthAliasRoute, isPublicLandingRoute } from "@/lib/domains";
 const isPublicRoute = createRouteMatcher([
   "/login(.*)",
   "/signin(.*)",
+  "/signup(.*)",
   "/api/auth/callback",
   "/.well-known/poppy.json",
 ]);

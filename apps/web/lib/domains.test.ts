@@ -6,7 +6,9 @@ import {
   CLERK_GOOGLE_CALLBACK_URL,
   GET_STARTED_URL,
   PUBLIC_SITE_URL,
+  APP_SIGNUP_URL,
   SIGNIN_ALIAS_URL,
+  SIGNUP_ALIAS_URL,
   SIGN_IN_URL,
   buildAppLoginUrl,
   isAppHost,
@@ -48,7 +50,12 @@ describe("open trade domains", () => {
     expect(safeCallbackPath("//evil.example")).toBe("/market");
     expect(safeCallbackPath("/portfolio")).toBe("/portfolio");
     expect(isPublicAuthAliasRoute("hoopstreet.space", "/signin")).toBe(true);
-    expect(isPublicAuthAliasRoute("app.hoopstreet.space", "/signin")).toBe(false);
+    expect(isPublicAuthAliasRoute("app.hoopstreet.space", "/signin")).toBe(true);
+    expect(isPublicAuthAliasRoute("evil.example", "/signin")).toBe(false);
+    expect(SIGNUP_ALIAS_URL).toBe("https://hoopstreet.space/signup");
+    expect(APP_SIGNUP_URL).toBe("https://app.hoopstreet.space/signup");
+    expect(isPublicAuthAliasRoute("hoopstreet.space", "/signup")).toBe(true);
+    expect(isPublicAuthAliasRoute("app.hoopstreet.space", "/signup")).toBe(true);
   });
 
   it("exposes public landing only at public host root", () => {
