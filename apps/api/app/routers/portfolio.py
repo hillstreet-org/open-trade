@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import copy
+import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from open_trade_market_data import MarketDataUnavailable
-from open_trade_simulation import Side, SimulationEngine
+from open_trade_simulation import OrderStatus, Side, SimulationEngine
 from open_trade_simulation.money import D, q2, q8
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -29,6 +31,7 @@ from ..schemas import (
     MarketOrderAmount,
     OrderCreate,
     OrderOut,
+    SwapCreate,
     PortfolioOut,
     PositionOut,
 )
@@ -192,6 +195,196 @@ async def create_order(
     )
     db.flush()
     return OrderOut.model_validate(row)
+
+
+@router.post("/swap", response_model=list[OrderOut], status_code=201)
+async def create_paper_swap(
+    payload: SwapCreate,
+    request: Request,
+    user=Depends(require_permission("orders:write")),
+    db: Session = Depends(get_db),
+) -> list[OrderOut]:
+    """Atomically swap one simulated asset for another through USDT.
+
+    Cross-coin swaps are two sequential legs in the paper engine. The complete
+    route is first tried on a cloned engine; neither real leg is submitted
+    unless both can fill. BTC↔USDT needs one leg, any other USDT pair needs
+    one leg, and coin↔coin needs two legs routed through USDT. Paper only.
+    """
+    account = get_account(db, user.id)
+    params = settings_service.params_for(db, user.id)
+    engine = trading_svc.load_engine(account, params)
+
+    from_asset = payload.from_asset.upper()
+    to_asset = payload.to_asset.upper()
+    if from_asset == to_asset:
+        raise HTTPException(status_code=422, detail="from_asset and to_asset must differ")
+    if not from_asset.replace("-", "").isalnum() or not to_asset.replace("-", "").isalnum():
+        raise HTTPException(status_code=422, detail="invalid asset")
+
+    def symbol_for(asset: str) -> str:
+        return asset + "USDT"
+
+    async def price_for(asset: str) -> Decimal:
+        if asset == "USDT":
+            return D(1)
+        symbol = symbol_for(asset)
+        try:
+            price = D(str(await market_service().get_price(symbol)))
+        except MarketDataUnavailable as exc:
+            raise HTTPException(status_code=503, detail=f"no price for {symbol}") from exc
+        if price <= 0:
+            raise HTTPException(status_code=503, detail=f"no price for {symbol}")
+        return price
+
+    swap_id = (payload.client_order_id or f"swap-{uuid.uuid4().hex[:16]}")[:55]
+    source_amount = D(payload.quantity)
+    trial = copy.deepcopy(engine)
+    trial.store = None
+    legs: list[dict] = []
+
+    def reject(reason: str | None, fallback: str) -> None:
+        raise HTTPException(status_code=422, detail=reason or fallback)
+
+    def submit_leg(
+        target,
+        *,
+        symbol: str,
+        side: Side,
+        quantity: Decimal,
+        reference_price: Decimal,
+        client_order_id: str,
+    ):
+        order = target.submit_order(
+            symbol=symbol,
+            side=side,
+            quantity=quantity,
+            reference_price=reference_price,
+            client_order_id=client_order_id,
+            strategy_id="paper-swap",
+        )
+        if order.status != OrderStatus.FILLED:
+            reject(order.reject_reason, "paper swap leg could not fill")
+        return order
+
+    if from_asset == "USDT":
+        to_price = await price_for(to_asset)
+        to_symbol = symbol_for(to_asset)
+        quantity = trial.max_affordable_quantity(
+            symbol=to_symbol, reference_price=to_price, budget=source_amount
+        )
+        order = submit_leg(
+            trial,
+            symbol=to_symbol,
+            side=Side.BUY,
+            quantity=quantity,
+            reference_price=to_price,
+            client_order_id=f"{swap_id}-leg1",
+        )
+        legs.append(
+            {
+                "symbol": to_symbol,
+                "side": Side.BUY,
+                "quantity": order.quantity,
+                "reference_price": to_price,
+                "client_order_id": f"{swap_id}-leg1",
+            }
+        )
+    elif to_asset == "USDT":
+        from_price = await price_for(from_asset)
+        from_symbol = symbol_for(from_asset)
+        submit_leg(
+            trial,
+            symbol=from_symbol,
+            side=Side.SELL,
+            quantity=source_amount,
+            reference_price=from_price,
+            client_order_id=f"{swap_id}-leg1",
+        )
+        legs.append(
+            {
+                "symbol": from_symbol,
+                "side": Side.SELL,
+                "quantity": source_amount,
+                "reference_price": from_price,
+                "client_order_id": f"{swap_id}-leg1",
+            }
+        )
+    else:
+        from_price = await price_for(from_asset)
+        to_price = await price_for(to_asset)
+        from_symbol = symbol_for(from_asset)
+        to_symbol = symbol_for(to_asset)
+        cash_before = trial.portfolio.cash
+        submit_leg(
+            trial,
+            symbol=from_symbol,
+            side=Side.SELL,
+            quantity=source_amount,
+            reference_price=from_price,
+            client_order_id=f"{swap_id}-leg1",
+        )
+        proceeds = trial.portfolio.cash - cash_before
+        legs.append(
+            {
+                "symbol": from_symbol,
+                "side": Side.SELL,
+                "quantity": source_amount,
+                "reference_price": from_price,
+                "client_order_id": f"{swap_id}-leg1",
+            }
+        )
+        quantity = trial.max_affordable_quantity(
+            symbol=to_symbol, reference_price=to_price, budget=proceeds
+        )
+        buy_order = submit_leg(
+            trial,
+            symbol=to_symbol,
+            side=Side.BUY,
+            quantity=quantity,
+            reference_price=to_price,
+            client_order_id=f"{swap_id}-leg2",
+        )
+        legs.append(
+            {
+                "symbol": to_symbol,
+                "side": Side.BUY,
+                "quantity": buy_order.quantity,
+                "reference_price": to_price,
+                "client_order_id": f"{swap_id}-leg2",
+            }
+        )
+
+    if not legs or any(D(leg["quantity"]) <= 0 for leg in legs):
+        reject(None, "swap amount is too small after fees and slippage")
+
+    created_orders = [submit_leg(engine, **leg) for leg in legs]
+    engine.persist()
+
+    output_rows = []
+    for order in created_orders:
+        row = trading_svc.persist_order(db, account, order, source="swap")
+        trading_svc.persist_new_fills(db, account, engine, row)
+        output_rows.append(row)
+    trading_svc.reconcile(db, account, engine)
+    record_audit(
+        db,
+        action="order.swap",
+        user_id=user.id,
+        actor=user.email,
+        resource_type="order",
+        resource_id=output_rows[0].id if output_rows else None,
+        ip_address=client_ip(request),
+        detail={
+            "from_asset": from_asset,
+            "to_asset": to_asset,
+            "quantity": str(source_amount),
+            "legs": len(created_orders),
+            "simulated": True,
+        },
+    )
+    db.flush()
+    return [OrderOut.model_validate(row) for row in output_rows]
 
 
 @router.get("/orders", response_model=list[OrderOut])

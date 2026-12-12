@@ -236,6 +236,8 @@ export const api = {
     order_type?: "market" | "limit";
     limit_price?: string;
   }) => post<Order>("/portfolio/orders", body),
+  swap: (body: { from_asset: string; to_asset: string; quantity: string; client_order_id?: string }) =>
+    post<Order[]>("/portfolio/swap", body),
   cancelOrder: (id: string) => del<Order>(`/portfolio/orders/${id}`),
   costPreview: (body: { symbol: string; side: "buy" | "sell"; quantity?: string; quote_budget?: string }) =>
     post<CostPreview>("/portfolio/cost-preview", body),

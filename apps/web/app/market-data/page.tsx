@@ -14,7 +14,7 @@ import type {
   MarketPricesResponse,
 } from "@/lib/types-readonly";
 
-const SYMBOLS = "BTCUSDT,ETHUSDT,BNBUSDT,SOLUSDT";
+const SYMBOLS = "BTCUSDT,ETHUSDT,SOLUSDT,BNBUSDT,XRPUSDT,DOGEUSDT,ADAUSDT,LINKUSDT,AVAXUSDT,LTCUSDT,DOTUSDT";
 const INTERVALS = "1h,4h,1d";
 
 function statusTone(status: string): "good" | "warn" | "bad" | "neutral" {

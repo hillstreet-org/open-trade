@@ -83,7 +83,9 @@ EXTRA_DEFAULTS: dict[str, Any] = {
     "auto_trade_enabled": False,
     "auto_trade_interval_seconds": 900,
     # BTC and ETH run first; SOL is configured but idle until switched on.
-    "auto_trade_symbols": "BTCUSDT,ETHUSDT,SOLUSDT",
+    "auto_trade_symbols": (
+        "BTCUSDT,ETHUSDT,SOLUSDT,BNBUSDT,XRPUSDT,DOGEUSDT,ADAUSDT,LINKUSDT,AVAXUSDT,LTCUSDT,DOTUSDT"
+    ),
     "auto_trade_active_symbols": "BTCUSDT,ETHUSDT",
     "auto_trade_all_in": True,
     "auto_trade_lookback": 48,
