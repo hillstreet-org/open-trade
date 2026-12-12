@@ -23,7 +23,7 @@ What each integration is for, how it authenticates, and its **verified** state.
 
 ## GitHub
 
-- **Repository:** `https://github.com/hillstreet-ph/open-trade` (private)
+- **Repository:** `https://github.com/hillstreet-org/open-trade` (private)
 - **Access:** admin confirmed on the authenticated account
 - **Security posture already enabled on the repo:** secret scanning, push
   protection, secret scanning validity checks, Dependabot security updates,

@@ -57,7 +57,7 @@ def gql(query: str, variables: dict | None = None) -> dict:
             "Authorization": f"Bearer {TOKEN}",
             # Railway sits behind Cloudflare, which rejects the default
             # urllib User-Agent with error 1010.
-            "User-Agent": "open-trade-ci/1.0 (+https://github.com/hillstreet-ph/open-trade)",
+            "User-Agent": "open-trade-ci/1.0 (+https://github.com/hillstreet-org/open-trade)",
             "Accept": "application/json",
         },
         method="POST",

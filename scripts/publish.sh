@@ -12,11 +12,11 @@
 #
 #   ./scripts/publish.sh
 #
-# Requirements: git, and a credential that can push to hillstreet-ph/open-trade.
+# Requirements: git, and a credential that can push to hillstreet-org/open-trade.
 
 set -euo pipefail
 
-REPO_URL="${REPO_URL:-https://github.com/hillstreet-ph/open-trade.git}"
+REPO_URL="${REPO_URL:-https://github.com/hillstreet-org/open-trade.git}"
 BRANCH="${BRANCH:-main}"
 
 if [ ! -f "apps/api/pyproject.toml" ]; then
