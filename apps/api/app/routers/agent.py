@@ -32,10 +32,23 @@ logger = logging.getLogger(__name__)
 
 
 class _MarketView:
-    """Narrowed market view handed to the orchestrator."""
+    """Narrowed market view handed to the orchestrator.
+
+    Must satisfy the full contract `run_cycle_for_user` uses —
+    `get_candles(symbol, interval, limit=...)` and `get_price(symbol)` —
+    not just the `price()`/`closes()` pair the orchestrator needs. The
+    scheduler passes its own adapter with both spellings; missing either
+    here made every manual cycle fail with market-data errors.
+    """
 
     async def price(self, symbol: str) -> Decimal:
         return D(str(await market_service().get_price(symbol)))
+
+    async def get_price(self, symbol: str):
+        return await market_service().get_price(symbol)
+
+    async def get_candles(self, symbol: str, interval: str = "1h", limit: int = 48):
+        return await market_service().get_candles(symbol, interval, limit=limit)
 
     async def closes(self, symbol: str, limit: int) -> list[Decimal]:
         candles = await market_service().get_candles(symbol, "1h", limit=limit)

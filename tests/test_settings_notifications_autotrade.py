@@ -368,10 +368,11 @@ def test_auto_trade_places_simulated_orders_when_enabled(client, trader):
     assert body["ran"] is True, body
     assert body["live_trading"] is False
     if body["executed"]:
-        # Every order it placed must be a simulated one in the journal.
-        journal = client.get("/api/v1/journal", headers=trader["headers"]).json()
-        placed = [o for o in journal if o["id"] in body["order_ids"]]
-        assert placed, "reported an executed order id that is not in the journal"
+        # Every order it placed must be a simulated one in the order book.
+        # (/journal lists closed trades; a fresh buy is an open order.)
+        orders = client.get("/api/v1/portfolio/orders", headers=trader["headers"]).json()
+        placed = [o for o in orders if o["id"] in body["order_ids"]]
+        assert placed, "reported an executed order id that is not in the order book"
         for order in placed:
             assert order["status"] in {"filled", "partially_filled", "submitted", "open"}
 
