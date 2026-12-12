@@ -169,21 +169,77 @@ export function Shell({ children }: { children: React.ReactNode }) {
   }, [dragging]);
 
   useEffect(() => {
-    if (!getToken()) {
-      router.replace("/login");
-      return;
+    let cancelled = false;
+
+    type ClerkWindow = Window & {
+      Clerk?: { session?: { getToken?: () => Promise<string | null> } };
+    };
+
+    /** A Clerk session token, when Clerk is loaded and signed in. */
+    async function readClerkToken(): Promise<string | null> {
+      if (typeof window === "undefined") return null;
+      const clerk = (window as ClerkWindow).Clerk;
+      if (!clerk?.session?.getToken) return null;
+      try {
+        return (await clerk.session.getToken()) ?? null;
+      } catch {
+        return null;
+      }
     }
-    api
-      .me()
-      .then((u) => {
-        setUser(u);
-        setReady(true);
-      })
-      .catch(() => {
+
+    /** Wait briefly for Clerk to hydrate; returns null when it has no session. */
+    async function waitForClerkToken(maxMs = 4000): Promise<string | null> {
+      const start = Date.now();
+      while (Date.now() - start < maxMs) {
+        const token = await readClerkToken();
+        if (token) return token;
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+      return null;
+    }
+
+    async function boot() {
+      // Clerk session wins when it has one; the legacy local session token
+      // keeps the app working on deployments without Clerk.
+      let token = getToken();
+      if (!token) token = await readClerkToken();
+      // ClerkProvider may not have created window.Clerk yet at mount; poll
+      // for it instead of checking for its presence up front. Returns null
+      // quickly enough on deployments without Clerk when no session appears.
+      if (!token) token = await waitForClerkToken();
+      if (!token) {
+        router.replace("/login");
+        return;
+      }
+      try {
+        const u = await api.me();
+        if (!cancelled) {
+          setUser(u);
+          setReady(true);
+        }
+      } catch {
         clearTokens();
         router.replace("/login");
-      });
+      }
+    }
+
+    void boot();
+    return () => {
+      cancelled = true;
+    };
   }, [router]);
+
+  // The legacy /notifications route forwards here with #notifications; open
+  // the panel when it appears. Other links (e.g. /market#notifications) work
+  // the same way. `hashchange` covers in-app navigation after mount.
+  useEffect(() => {
+    function syncFromHash() {
+      if (window.location.hash === "#notifications") setNotificationsOpen(true);
+    }
+    syncFromHash();
+    window.addEventListener("hashchange", syncFromHash);
+    return () => window.removeEventListener("hashchange", syncFromHash);
+  }, []);
 
   // Close the mobile drawer on navigation.
   useEffect(() => {

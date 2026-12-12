@@ -106,6 +106,32 @@ export class ApiError extends Error {
   }
 }
 
+type ClerkWindow = Window & {
+  Clerk?: { session?: { getToken: () => Promise<string | null> } };
+};
+
+/**
+ * The bearer token for API calls.
+ *
+ * When Clerk is loaded (the deployment sets NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY)
+ * its short-lived session token wins: the API verifies it against Clerk's
+ * JWKS. Otherwise the legacy local session token from localStorage is used, so
+ * the app still runs without Clerk.
+ */
+export async function getAuthToken(): Promise<string | null> {
+  if (typeof window === "undefined") return null;
+  const clerk = (window as ClerkWindow).Clerk;
+  if (clerk?.session) {
+    try {
+      const token = await clerk.session.getToken();
+      if (token) return token;
+    } catch {
+      /* expired or offline: fall back to the local session */
+    }
+  }
+  return window.localStorage.getItem(TOKEN_KEY);
+}
+
 export function getToken(): string | null {
   if (typeof window === "undefined") return null;
   return window.localStorage.getItem(TOKEN_KEY);
@@ -122,7 +148,7 @@ export function clearTokens() {
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const token = getToken();
+  const token = await getAuthToken();
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...(init.headers as Record<string, string>),

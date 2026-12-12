@@ -1,5 +1,7 @@
 // Sentry 11 moved the build-time wrapper to its own subpath; the package root
 // no longer exports it, so importing from "@sentry/nextjs" fails the build.
+import { fileURLToPath } from "node:url";
+
 import { withSentryConfig } from "@sentry/nextjs/config";
 
 const pagesExport = process.env.OPEN_TRADE_PAGES_EXPORT === "1";
@@ -18,6 +20,22 @@ const nextConfig = {
   // files it actually needs (no dev dependencies, no full node_modules tree).
   output: pagesExport ? "export" : "standalone",
   trailingSlash: pagesExport,
+  // @clerk/nextjs registers Server Actions, which static export rejects.
+  // Alias it to a passthrough stub for the Pages export build only; the
+  // standalone (Railway) build keeps the real Clerk integration.
+  ...(pagesExport
+    ? {
+        webpack: (config) => {
+          const stub = fileURLToPath(new URL("./lib/clerk-stub.tsx", import.meta.url));
+          config.resolve.alias = {
+            ...config.resolve.alias,
+            "@clerk/nextjs$": stub,
+            "@clerk/nextjs/server$": stub,
+          };
+          return config;
+        },
+      }
+    : {}),
   // The build sandbox has 1 CPU / 2 GB. Next's default worker pool forks one
   // process per core and OOMs during static generation; one worker is enough.
   experimental: {

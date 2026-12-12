@@ -1,9 +1,11 @@
 "use client";
 
+import { SignIn } from "@clerk/nextjs";
 import { AlertTriangle, Mail } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { api, setTokens } from "@/lib/api";
+import { APP_URL, SIGN_IN_URL } from "@/lib/domains";
 import type { MFAChallenge, MFAEnrollment, OAuthProvider, OAuthProviderName, TokenResponse } from "@/lib/types";
 
 import { OAUTH_PROVIDER_KEY, OAUTH_STATE_KEY } from "@/lib/oauth";
@@ -506,6 +508,21 @@ function LoginInner() {
 }
 
 export default function LoginPage() {
+  // Clerk is the identity provider when configured; otherwise the legacy
+  // email/password + MFA form below keeps working.
+  if (process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY) {
+    return (
+      <div className="flex min-h-screen items-center justify-center px-4">
+        <SignIn
+          routing="hash"
+          signUpUrl={SIGN_IN_URL}
+          fallbackRedirectUrl={APP_URL}
+          forceRedirectUrl={APP_URL}
+          signUpForceRedirectUrl={APP_URL}
+        />
+      </div>
+    );
+  }
   return (
     <Suspense
       fallback={

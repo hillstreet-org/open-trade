@@ -3,8 +3,8 @@
 
 FROM node:20-alpine AS deps
 WORKDIR /app
-COPY apps/web/package.json ./package.json
-RUN npm install --no-audit --no-fund
+COPY apps/web/package.json apps/web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
 
 FROM node:20-alpine AS builder
 WORKDIR /app
@@ -13,6 +13,10 @@ COPY apps/web ./
 ENV NEXT_TELEMETRY_DISABLED=1
 # NEXT_PUBLIC_* is inlined at build time, so the API origin must be known here.
 ARG NEXT_PUBLIC_API_URL
+# Clerk's publishable key is read by both the server layout and the browser
+# bundle; without it here ClerkProvider is stripped from the built output and
+# the middleware redirects to sign-in with no client session to offer.
+ARG NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
 ARG NEXT_PUBLIC_APP_NAME="Open Trade"
 ARG NEXT_PUBLIC_SENTRY_DSN=""
 ARG NEXT_PUBLIC_SENTRY_ENVIRONMENT="production"
@@ -26,11 +30,8 @@ ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL \
     NEXT_PUBLIC_SENTRY_RELEASE=$NEXT_PUBLIC_SENTRY_RELEASE \
     SENTRY_ORG=$SENTRY_ORG \
     SENTRY_PROJECT=$SENTRY_PROJECT
-# The auth token arrives as a BuildKit secret, never as a build arg, so it is
-# not baked into an image layer or the build history.
-RUN --mount=type=secret,id=sentry_auth_token,required=false \
-    export SENTRY_AUTH_TOKEN="$(cat /run/secrets/sentry_auth_token 2>/dev/null || true)" && \
-    npm run build
+# Sentry source-map upload is optional. No auth token is passed or baked in.
+RUN npm run build
 
 FROM node:20-alpine AS runner
 WORKDIR /app
