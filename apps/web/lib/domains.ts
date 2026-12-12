@@ -72,6 +72,16 @@ export function safeCallbackPath(input: string | null | undefined): string {
   return "/market";
 }
 
+export function publicHostLoginRedirect(
+  host: string | null | undefined,
+  pathname: string,
+  search: string,
+): string | null {
+  if (!isPublicHost(host)) return null;
+  if (pathname !== "/login" && !pathname.startsWith("/login/")) return null;
+  return `${SIGN_IN_URL}${search}`;
+}
+
 export function buildAppLoginUrl(callback?: string | null): string {
   const safe = safeCallbackPath(callback);
   if (safe === "/market") return SIGN_IN_URL;

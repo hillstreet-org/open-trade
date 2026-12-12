@@ -11,6 +11,7 @@ import {
   SIGNUP_ALIAS_URL,
   SIGN_IN_URL,
   buildAppLoginUrl,
+  publicHostLoginRedirect,
   isAppHost,
   isPublicAuthAliasRoute,
   isPublicHost,
@@ -56,6 +57,18 @@ describe("open trade domains", () => {
     expect(APP_SIGNUP_URL).toBe("https://app.hoopstreet.space/signup");
     expect(isPublicAuthAliasRoute("hoopstreet.space", "/signup")).toBe(true);
     expect(isPublicAuthAliasRoute("app.hoopstreet.space", "/signup")).toBe(true);
+  });
+
+  it("canonicalizes public-host /login to the app host login", () => {
+    expect(publicHostLoginRedirect("hoopstreet.space", "/login", "?redirect_url=%2Ftrade")).toBe(
+      "https://app.hoopstreet.space/login?redirect_url=%2Ftrade",
+    );
+    expect(publicHostLoginRedirect("www.hoopstreet.space", "/login", "")).toBe(
+      "https://app.hoopstreet.space/login",
+    );
+    expect(publicHostLoginRedirect("app.hoopstreet.space", "/login", "")).toBeNull();
+    expect(publicHostLoginRedirect("hoopstreet.space", "/market", "")).toBeNull();
+    expect(publicHostLoginRedirect("localhost:3000", "/login", "")).toBeNull();
   });
 
   it("exposes public landing only at public host root", () => {
