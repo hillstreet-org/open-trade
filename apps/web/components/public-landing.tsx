@@ -1,4 +1,4 @@
-import { APP_SIGNUP_URL, APP_URL, GET_STARTED_URL, SIGN_IN_URL } from "@/lib/domains";
+import { APP_URL, SIGN_IN_URL } from "@/lib/domains";
 import { buildSparklinePoints, getMarketPreview } from "@/lib/market-preview";
 
 const FEATURES: Array<[string, string]> = [
@@ -17,7 +17,7 @@ const SECURITY: Array<[string, string]> = [
 
 const CONNECT: Array<[string, string]> = [
   ["Clerk sign-in", "Email sign-up and sign-in on the app host, with verified sessions."],
-  ["Google via Clerk", "Continue with Google through Clerk when the provider is enabled in the dashboard."],
+  ["Google via Clerk", "Google sign-in through Clerk when the provider is enabled in the dashboard."],
   ["Personal tokens", "Read-only API tokens for your own tools and agents — scoped, expiring, revocable."],
   ["MCP agents", "Read-only agent access to market and portfolio data. Agent sessions cannot mutate state."],
 ];
@@ -29,8 +29,8 @@ const STEPS: Array<[string, string]> = [
 ];
 
 const TRUST = [
-  "Paper-only engine",
-  "No exchange orders",
+  "Risk-gated execution",
+  "Kill switch protected",
   "JWKS-verified Clerk sessions",
   "Append-only audit trail",
 ];
@@ -68,8 +68,8 @@ export async function PublicLandingPage() {
             <a className="btn px-3 py-1.5" href={SIGN_IN_URL}>
               Sign in
             </a>
-            <a className="btn btn-primary px-3 py-1.5" href={GET_STARTED_URL}>
-              Get started
+            <a className="btn btn-primary px-3 py-1.5" href={APP_URL}>
+              Open the app
             </a>
           </nav>
         </header>
@@ -77,10 +77,10 @@ export async function PublicLandingPage() {
         <section className="grid items-center gap-8 pt-10 lg:grid-cols-2 lg:pt-16">
           <div>
             <p className="inline-flex rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-2xs font-medium uppercase tracking-widest text-slate-400 backdrop-blur">
-              Simulated trading workspace
+              HoopStreet trading workspace
             </p>
             <h1 className="mt-5 text-4xl font-semibold leading-tight tracking-tight text-slate-50 sm:text-5xl">
-              Practice crypto trading with confidence
+              Trade crypto with confidence
             </h1>
             <p className="mt-4 max-w-xl text-sm leading-relaxed text-slate-400 sm:text-base">
               Track markets, review risk, and practice strategies in a simulated
@@ -88,25 +88,13 @@ export async function PublicLandingPage() {
               funds are involved and no order reaches a real exchange.
             </p>
             <div className="mt-6 flex flex-wrap gap-2">
-              <a className="btn btn-primary px-4 py-2" href={GET_STARTED_URL}>
-                Get started
-              </a>
-              <a className="btn px-4 py-2" href={APP_SIGNUP_URL}>
-                Create account
-              </a>
-              <a className="btn px-4 py-2" href={SIGN_IN_URL}>
-                Continue with Google
+              <a className="btn btn-primary px-4 py-2" href={APP_URL}>
+                Open the app
               </a>
               <a className="btn px-4 py-2" href={SIGN_IN_URL}>
                 Sign in
               </a>
             </div>
-            <p className="mt-3 text-2xs text-slate-600">
-              App:{" "}
-              <a className="underline hover:text-slate-300" href={APP_URL}>
-                {APP_URL}
-              </a>
-            </p>
             <ul aria-label="Trust indicators" className="mt-6 flex flex-wrap gap-x-4 gap-y-2 text-2xs text-slate-500">
               {TRUST.map((item) => (
                 <li key={item} className="flex items-center gap-1.5">
@@ -235,17 +223,17 @@ export async function PublicLandingPage() {
         </section>
 
         <section className="glass mt-20 p-8 text-center">
-          <h2 className="text-xl font-semibold tracking-tight text-slate-50">Start practicing in minutes</h2>
+          <h2 className="text-xl font-semibold tracking-tight text-slate-50">Start in minutes</h2>
           <p className="mx-auto mt-2 max-w-xl text-sm text-slate-400">
             Create a simulated account, load virtual capital, and place your
             first paper order from the app.
           </p>
           <div className="mt-5 flex flex-wrap justify-center gap-2">
-            <a className="btn btn-primary px-4 py-2" href={GET_STARTED_URL}>
-              Get started
+            <a className="btn btn-primary px-4 py-2" href={APP_URL}>
+              Open the app
             </a>
-            <a className="btn px-4 py-2" href={APP_SIGNUP_URL}>
-              Create account
+            <a className="btn px-4 py-2" href={SIGN_IN_URL}>
+              Sign in
             </a>
           </div>
         </section>
