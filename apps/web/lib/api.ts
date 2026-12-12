@@ -548,6 +548,7 @@ export const api = {
   agentLayerProviders: () => get<AgentLayerProvider[]>("/agent-layer/providers"),
   agentLayerTestProvider: (id: string) =>
     post<AgentLayerProviderTest>(`/agent-layer/providers/${encodeURIComponent(id)}/test`),
+  syncOpenRouterFreeModels: () => post<AgentLayerProvider>("/agent-layer/providers/openrouter-free/sync"),
   agentLayerKnowledge: () => get<AgentLayerKnowledge[]>("/agent-layer/knowledge"),
   agentLayerSearch: (q: string, limit = 10) =>
     get<AgentLayerSearch>(
