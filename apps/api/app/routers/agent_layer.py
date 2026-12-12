@@ -66,7 +66,7 @@ class ProviderOut(BaseModel):
 
 
 class ProviderCreate(BaseModel):
-    provider: str = Field(pattern="^(openai|openrouter|anthropic|openai_compatible|google|mistral|local)$")
+    provider: str = Field(pattern="^(openai|openrouter|anthropic|openai_compatible|google|mistral|local|nvidia)$")
     display_name: str = Field(min_length=1, max_length=120)
     base_url: str = Field(pattern="^https?://")
     api_key_secret_ref: str | None = Field(default=None, max_length=120)

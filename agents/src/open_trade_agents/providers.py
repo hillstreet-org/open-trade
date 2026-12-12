@@ -75,6 +75,7 @@ PROVIDER_KINDS: tuple[str, ...] = (
     "google",
     "mistral",
     "local",
+    "nvidia",
 )
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
@@ -84,7 +85,7 @@ _KEYLESS_KINDS: frozenset[str] = frozenset({"local", "openai_compatible"})
 
 #: Providers that speak the OpenAI wire format.
 _OPENAI_WIRE: frozenset[str] = frozenset(
-    {"openai", "openrouter", "openai_compatible", "google", "mistral", "local"}
+    {"openai", "openrouter", "openai_compatible", "google", "mistral", "local", "nvidia"}
 )
 
 #: A key shorter than this is almost certainly a placeholder, not a credential.

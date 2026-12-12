@@ -62,6 +62,14 @@ PROVIDER_CATALOG: dict[str, dict[str, object]] = {
         "default_models": ["openai/gpt-4o", "anthropic/claude-sonnet-4.5"],
         "docs": "https://openrouter.ai/keys",
     },
+    "nvidia": {
+        "display_name": "NVIDIA",
+        "base_url": "https://integrate.api.nvidia.com/v1",
+        "models_path": "/models",
+        "auth": "bearer",
+        "default_models": [],
+        "docs": "https://build.nvidia.com",
+    },
     "openai_compatible": {
         "display_name": "Custom OpenAI-compatible",
         "base_url": "http://127.0.0.1:8000/v1",

@@ -23,6 +23,7 @@ Security notes
 from __future__ import annotations
 
 import logging
+import os
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
@@ -65,6 +66,34 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
+# Conventional environment names by provider token embedded in a generated
+# secret ref (``AI_PROVIDER_OPENROUTER_902C22`` -> ``OPENROUTER_API_KEY``).
+# Operators set the conventional name in the platform secret store; rows
+# created by store_key carry the generated name. Resolution tries the exact
+# ref first, then the conventional name — never a hard-coded value.
+_CONVENTIONAL_ENV_BY_TOKEN = {
+    "OPENROUTER": "OPENROUTER_API_KEY",
+    "NVIDIA": "NVIDIA_API_KEY",
+    "OPENAI": "OPENAI_API_KEY",
+    "ANTHROPIC": "ANTHROPIC_API_KEY",
+}
+
+
+class ChainedEnvSecretResolver:
+    """Env resolver: exact ref first, then the provider's conventional name."""
+
+    def resolve(self, ref: str) -> str | None:
+        value = (os.environ.get(ref) or "").strip()
+        if value:
+            return value
+        upper = ref.upper()
+        for token, env_name in _CONVENTIONAL_ENV_BY_TOKEN.items():
+            if token in upper:
+                value = (os.environ.get(env_name) or "").strip()
+                return value or None
+        return None
+
+
 class DatabaseSecretResolver:
     """Resolve a secret reference through the server-side secret store.
 
@@ -81,7 +110,7 @@ class DatabaseSecretResolver:
 
     def __init__(self, db: Session, *, fallback: SecretResolver | None = None) -> None:
         self.db = db
-        self.fallback = fallback or EnvSecretResolver()
+        self.fallback = fallback or ChainedEnvSecretResolver()
 
     def resolve(self, ref: str) -> str | None:
         try:
