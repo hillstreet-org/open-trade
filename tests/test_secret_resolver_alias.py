@@ -16,17 +16,17 @@ class _NoDb:
 
 
 def test_resolver_falls_back_to_conventional_openrouter_env(monkeypatch):
-    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test-value-1234567890")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-value-openrouter-0001")
     monkeypatch.delenv("AI_PROVIDER_OPENROUTER_902C22", raising=False)
     resolver = DatabaseSecretResolver(_NoDb())
-    assert resolver.resolve("AI_PROVIDER_OPENROUTER_902C22") == "sk-or-test-value-1234567890"
+    assert resolver.resolve("AI_PROVIDER_OPENROUTER_902C22") == "test-value-openrouter-0001"
 
 
 def test_resolver_prefers_exact_ref_over_alias(monkeypatch):
-    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-conventional-123456")
-    monkeypatch.setenv("AI_PROVIDER_OPENROUTER_902C22", "sk-or-exact-ref-1234567")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-value-conventional-01")
+    monkeypatch.setenv("AI_PROVIDER_OPENROUTER_902C22", "test-value-exact-ref-00001")
     resolver = DatabaseSecretResolver(_NoDb())
-    assert resolver.resolve("AI_PROVIDER_OPENROUTER_902C22") == "sk-or-exact-ref-1234567"
+    assert resolver.resolve("AI_PROVIDER_OPENROUTER_902C22") == "test-value-exact-ref-00001"
 
 
 def test_resolver_returns_none_when_nothing_set(monkeypatch):

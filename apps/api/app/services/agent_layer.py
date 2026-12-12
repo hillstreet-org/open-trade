@@ -30,7 +30,6 @@ from typing import Any, Mapping
 from open_trade_agents import (
     AgentRuntime,
     Document,
-    EnvSecretResolver,
     KnowledgeBase,
     Memory,
     MemoryRecord,
