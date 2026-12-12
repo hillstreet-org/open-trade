@@ -234,6 +234,18 @@ class OrderCreate(MarketOrderAmount):
         return v.upper()
 
 
+class SwapCreate(BaseModel):
+    from_asset: str = Field(min_length=1, max_length=12)
+    to_asset: str = Field(min_length=1, max_length=12)
+    quantity: Decimal = Field(gt=0)
+    client_order_id: str | None = Field(default=None, max_length=64)
+
+    @field_validator("from_asset", "to_asset")
+    @classmethod
+    def _upper_asset(cls, v: str) -> str:
+        return v.strip().upper()
+
+
 class OrderOut(ORMModel):
     id: str
     client_order_id: str

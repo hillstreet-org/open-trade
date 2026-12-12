@@ -8,7 +8,21 @@ import { api } from "@/lib/api";
 import { money, php, qty, tone, when } from "@/lib/format";
 import type { CostPreview, Fill, Order, Portfolio } from "@/lib/types";
 
-const SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
+const SYMBOLS = [
+  "BTCUSDT",
+  "ETHUSDT",
+  "SOLUSDT",
+  "BNBUSDT",
+  "XRPUSDT",
+  "DOGEUSDT",
+  "ADAUSDT",
+  "LINKUSDT",
+  "AVAXUSDT",
+  "LTCUSDT",
+  "DOTUSDT",
+];
+
+const SWAP_ASSETS = ["USDT", "BTC", "ETH", "SOL", "BNB", "XRP", "DOGE", "ADA", "LINK", "AVAX", "LTC", "DOT"];
 
 export default function TradePage() {
   const [portfolio, setPortfolio] = useState<Portfolio | null>(null);
@@ -23,6 +37,10 @@ export default function TradePage() {
   const [side, setSide] = useState<"buy" | "sell">("buy");
   const [quantity, setQuantity] = useState("");
   const [preview, setPreview] = useState<CostPreview | null>(null);
+
+  const [swapFrom, setSwapFrom] = useState("BTC");
+  const [swapTo, setSwapTo] = useState("USDT");
+  const [swapAmount, setSwapAmount] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -213,6 +231,70 @@ export default function TradePage() {
                 <p className="text-2xs leading-relaxed text-slate-600">
                   Orders are matched by the simulation engine against the current public price. No
                   order is sent to any exchange.
+                </p>
+              </form>
+            </Panel>
+
+            <Panel title="Simulated asset swap" subtitle="Atomic paper swap, routed through USDT when needed">
+              <form
+                className="space-y-3"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!swapAmount || Number(swapAmount) <= 0 || swapFrom === swapTo) return;
+                  setBusy(true);
+                  setError(null);
+                  try {
+                    await api.swap({
+                      from_asset: swapFrom,
+                      to_asset: swapTo,
+                      quantity: swapAmount,
+                    });
+                    setNotice(`Simulated swap ${swapFrom} → ${swapTo} filled.`);
+                    setSwapAmount("");
+                    await load();
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : String(err));
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="space-y-1 text-2xs text-slate-500">
+                    From
+                    <select className="input w-full" value={swapFrom} onChange={(e) => setSwapFrom(e.target.value)}>
+                      {SWAP_ASSETS.map((asset) => <option key={asset} value={asset}>{asset}</option>)}
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-2xs text-slate-500">
+                    To
+                    <select className="input w-full" value={swapTo} onChange={(e) => setSwapTo(e.target.value)}>
+                      {SWAP_ASSETS.map((asset) => <option key={asset} value={asset}>{asset}</option>)}
+                    </select>
+                  </label>
+                </div>
+                <label className="block space-y-1 text-2xs text-slate-500">
+                  Amount in {swapFrom}
+                  <input
+                    className="input w-full"
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={swapAmount}
+                    onChange={(e) => setSwapAmount(e.target.value)}
+                    placeholder={swapFrom === "USDT" ? "USDT amount" : `${swapFrom} amount`}
+                  />
+                </label>
+                <button
+                  className="btn w-full"
+                  type="submit"
+                  disabled={busy || !swapAmount || swapFrom === swapTo}
+                >
+                  {busy ? "Submitting…" : `Simulate ${swapFrom} → ${swapTo}`}
+                </button>
+                <p className="text-2xs leading-relaxed text-slate-600">
+                  BTC↔USDT, BTC↔ETH, BTC↔BNB, BTC↔XRP, other coin↔coin, and coin↔USDT paper swaps.
+                  No exchange order or real funds.
                 </p>
               </form>
             </Panel>
