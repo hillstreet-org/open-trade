@@ -28,7 +28,7 @@ import urllib.request
 
 API = "https://backboard.railway.app/graphql/v2"
 TOKEN = os.environ["RAILWAY_TOKEN"]
-ENVIRONMENT_ID = os.environ["RAILWAY_ENVIRONMENT_ID"]
+ENVIRONMENT_ID = os.environ.get("RAILWAY_ENVIRONMENT_ID", "")
 TAG = os.environ["TARGET_TAG"]
 REPO = os.environ.get("TARGET_REPO", "hillstreet/open-trade")
 
@@ -46,7 +46,7 @@ for _n in _names:
     if _n not in ALL_SERVICES:
         raise SystemExit(f"unknown component {_n!r}; expected one of {sorted(ALL_SERVICES)}")
 
-SERVICES = [(name, os.environ[ALL_SERVICES[name][0]], ALL_SERVICES[name][1]) for name in _names]
+SERVICES = [(name, os.environ.get(ALL_SERVICES[name][0], ""), ALL_SERVICES[name][1]) for name in _names]
 
 
 def resolve_digest(image_ref: str) -> str:
@@ -162,8 +162,26 @@ def wait_for(service_id: str, label: str, previous_id: str | None, timeout_s: in
 
 
 def main() -> int:
+    # No API request or service mutation may precede this read-only preflight.
+    global ENVIRONMENT_ID
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from hoopstreet_target import DeploymentBlocked, verify_target
+
+    try:
+        target = verify_target()
+    except DeploymentBlocked as exc:
+        print(f"::error::{exc}")
+        return 1
+    ENVIRONMENT_ID = target["environment_id"]
+    names = [n.strip() for n in _wanted.split(",") if n.strip()] if _wanted else list(target["services"])
+    if any(name not in target["services"] for name in names):
+        print("::error::Requested component is not part of HoopStreet production")
+        return 1
+    services = [(name, target["services"][name], ALL_SERVICES[name][1]) for name in names]
     failures: list[str] = []
-    for label, service_id, suffix in SERVICES:
+    for label, service_id, suffix in services:
         image_ref = f"{REPO}:{TAG}{suffix}"
         image = resolve_digest(image_ref)
         print(f"[{label}] reconnecting to {image}")

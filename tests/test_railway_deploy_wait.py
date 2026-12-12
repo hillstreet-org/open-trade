@@ -18,6 +18,12 @@ SCRIPT = Path(__file__).resolve().parents[1] / ".github" / "scripts" / "railway_
 
 
 def _load(monkeypatch):
+    # Isolate deployment-state tests from the separately tested production preflight.
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    import hoopstreet_target
+    monkeypatch.setattr(hoopstreet_target, "verify_target", lambda: {
+        "environment_id": "env-1", "services": {"api": "svc-api", "web": "svc-web"},
+    })
     monkeypatch.setenv("RAILWAY_TOKEN", "test-token")
     monkeypatch.setenv("RAILWAY_ENVIRONMENT_ID", "env-1")
     monkeypatch.setenv("SVC_API", "svc-api")
@@ -27,15 +33,16 @@ def _load(monkeypatch):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     module.digest_for = lambda component: "sha256:deadbeef"
-    module.time.sleep = lambda seconds: None
+    monkeypatch.setattr(module.time, "sleep", lambda seconds: None)
     return module
 
 
 def _fake_gql(module, monkeypatch, new_status, lag_polls=2):
     """Simulate Railway: the new deployment appears only after ``lag_polls``."""
-    state = {"deployed": False, "polls": 0}
+    states = {}
 
     def fake_gql(query, variables=None):
+        state = states.setdefault(variables["serviceId"], {"deployed": False, "polls": 0})
         if "serviceInstanceDeployV2" in query:
             state["deployed"] = True
             state["polls"] = 0
