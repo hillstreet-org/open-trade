@@ -124,6 +124,19 @@ export default function AgentLayerPage() {
     }
   }
 
+  async function syncOpenRouterFreeModels() {
+    setBusy(true);
+    try {
+      const provider = await api.syncOpenRouterFreeModels();
+      setReviewNote(`OpenRouter Free synced: ${provider.model_list.length} free model(s), ordered fallback + rate-limit rotation.`);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function testProvider(id: string) {
     setBusy(true);
     try {
@@ -208,6 +221,16 @@ export default function AgentLayerPage() {
           {tab === "overview" && (
             <div className="grid gap-4 lg:grid-cols-2">
               <Panel title="Providers" subtitle="Keys are referenced by name and never returned">
+                <div className="mb-3 flex justify-end">
+                  <button
+                    className="btn btn-primary text-2xs"
+                    disabled={busy}
+                    onClick={() => void syncOpenRouterFreeModels()}
+                    type="button"
+                  >
+                    Sync all OpenRouter free models + auto-fallback
+                  </button>
+                </div>
                 {providers.length === 0 ? (
                   <Empty
                     icon={<Plug className="h-6 w-6" />}

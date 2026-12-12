@@ -18,6 +18,7 @@ from open_trade_agents import (
     ProviderError,
     ProviderUnavailable,
     SelfImprovementAnalyzer,
+    fetch_openrouter_free_models,
     redact,
 )
 from pydantic import BaseModel, Field
@@ -227,6 +228,66 @@ def _provider_out(row: AIProvider) -> ProviderOut:
         last_test_ok=row.last_test_ok,
         last_test_error=row.last_test_error,
     )
+
+
+@router.post("/providers/openrouter-free/sync", response_model=ProviderOut, status_code=200)
+def sync_openrouter_free_provider(
+    request: Request,
+    user=Depends(require_permission("agent:write")),
+    db: Session = Depends(get_db),
+) -> ProviderOut:
+    """Create/update an OpenRouter provider containing every current ``:free`` model.
+
+    Secret material is not accepted. The provider references ``OPENROUTER_API_KEY``
+    in the server-side secret store. Model discovery reads OpenRouter's public
+    catalogue and refreshes ordered fallbacks; call again to resync.
+    """
+    models = fetch_openrouter_free_models()
+    if not models:
+        raise HTTPException(status_code=503, detail="no OpenRouter :free models are currently listed")
+
+    row = db.scalar(
+        select(AIProvider).where(
+            AIProvider.user_id == user.id,
+            AIProvider.provider == "openrouter",
+            AIProvider.display_name == "OpenRouter Free",
+        )
+    )
+    created = row is None
+    if row is None:
+        row = AIProvider(
+            user_id=user.id,
+            provider="openrouter",
+            display_name="OpenRouter Free",
+            base_url="https://openrouter.ai/api/v1",
+            api_key_secret_ref="OPENROUTER_API_KEY",
+            model_list=[],
+            enabled=True,
+            is_default=True,
+        )
+        db.add(row)
+        db.flush()
+
+    row.model_list = models
+    row.enabled = True
+    row.is_default = True
+    for other in db.scalars(
+        select(AIProvider).where(AIProvider.user_id == user.id, AIProvider.is_default.is_(True))
+    ).all():
+        if other.id != row.id:
+            other.is_default = False
+    record_audit(
+        db,
+        action="agent_layer.provider.openrouter_free.sync",
+        user_id=user.id,
+        actor=user.email,
+        resource_type="ai_provider",
+        resource_id=row.id,
+        ip_address=client_ip(request),
+        detail={"model_count": len(models), "created": created, "secret_ref": "OPENROUTER_API_KEY"},
+    )
+    db.flush()
+    return _provider_out(row)
 
 
 @router.post("/providers", response_model=ProviderOut, status_code=201)

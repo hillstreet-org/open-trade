@@ -180,6 +180,47 @@ class NullSecretResolver:
         return None
 
 
+def fetch_openrouter_free_models(
+    *,
+    timeout: float = 30.0,
+    client: httpx.Client | None = None,
+) -> list[str]:
+    """Return currently listed OpenRouter ``:free`` model slugs, sorted.
+
+    The public ``/models`` catalogue needs no key. ``:free`` slugs are the
+    OpenRouter zero-price model variants; this never selects paid models.
+    Fetch again whenever refreshing a provider's ``model_list``.
+    """
+    owns_client = client is None
+    http = client or httpx.Client(timeout=timeout)
+    try:
+        response = http.get(
+            f"{OPENROUTER_BASE_URL}/models",
+            headers={"User-Agent": "Open Trade free-model sync"},
+            timeout=timeout,
+        )
+        response.raise_for_status()
+        payload = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise ProviderUnavailable(f"OpenRouter /models discovery failed: {type(exc).__name__}") from None
+    finally:
+        if owns_client:
+            http.close()
+
+    data = payload.get("data") if isinstance(payload, Mapping) else None
+    if not isinstance(data, list):
+        raise ProviderUnavailable("OpenRouter /models discovery returned unexpected payload")
+
+    model_ids: set[str] = set()
+    for item in data:
+        if not isinstance(item, Mapping):
+            continue
+        model_id = str(item.get("id") or "").strip()
+        if model_id.endswith(":free"):
+            model_ids.add(model_id)
+    return sorted(model_ids)
+
+
 # ---------------------------------------------------------------------------
 # The database row
 # ---------------------------------------------------------------------------
@@ -559,12 +600,22 @@ class OpenAICompatibleAdapter(_HttpAdapter):
         max_tokens: int = 800,
         timeout: float = 30.0,
     ) -> str:
-        payload = {
+        payload: dict[str, Any] = {
             "model": model,
             "messages": list(messages),
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
+        if self.provider.record.provider == "openrouter":
+            configured_models = list(dict.fromkeys(self.provider.record.model_list))
+            # Explicitly free-only providers use OpenRouter's own ordered
+            # ``models`` fallback array. It advances on model/provider failure,
+            # rate limits and per-model quota exhaustion. ``max_price`` makes
+            # paid endpoints ineligible; only ``:free`` slugs are listed.
+            if configured_models and all(m.endswith(":free") for m in configured_models):
+                payload.pop("model")
+                payload["models"] = configured_models
+                payload["provider"] = {"max_price": {"prompt": 0, "completion": 0}}
         data = self._post("/chat/completions", payload, timeout=timeout)
         try:
             return str(data["choices"][0]["message"]["content"] or "")
