@@ -23,12 +23,12 @@ import urllib.request
 
 API = "https://backboard.railway.app/graphql/v2"
 TOKEN = os.environ["RAILWAY_TOKEN"]
-ENVIRONMENT_ID = os.environ["RAILWAY_ENVIRONMENT_ID"]
+ENVIRONMENT_ID = os.environ.get("RAILWAY_ENVIRONMENT_ID", "")
 
 SERVICES = [
-    ("api", os.environ["SVC_API"], "hillstreet/open-trade"),
-    ("worker", os.environ["SVC_WORKER"], "hillstreet/open-trade"),
-    ("web", os.environ["SVC_WEB"], "hillstreet/open-trade"),
+    ("api", os.environ.get("SVC_API", ""), "hillstreet/open-trade"),
+    ("worker", os.environ.get("SVC_WORKER", ""), "hillstreet/open-trade"),
+    ("web", os.environ.get("SVC_WEB", ""), "hillstreet/open-trade"),
 ]
 
 
@@ -125,8 +125,22 @@ def wait_for(service_id: str, label: str, previous_id: str | None, timeout_s: in
 
 
 def main() -> int:
+    # No API request or service mutation may precede this read-only preflight.
+    global ENVIRONMENT_ID
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from hoopstreet_target import DeploymentBlocked, verify_target
+
+    try:
+        target = verify_target()
+    except DeploymentBlocked as exc:
+        print(f"::error::{exc}")
+        return 1
+    ENVIRONMENT_ID = target["environment_id"]
+    services = [(label, service_id, "hillstreet/open-trade") for label, service_id in target["services"].items()]
     failures: list[str] = []
-    for label, service_id, repo in SERVICES:
+    for label, service_id, repo in services:
         digest = digest_for(label)
         if not digest:
             print(f"[{label}] no digest produced \u2014 skipping")

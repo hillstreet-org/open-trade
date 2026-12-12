@@ -1,0 +1,20 @@
+{
+  "name": "HoopStreet production",
+  "project_id": "b3b14308-133e-4144-a459-a3714384f355",
+  "environment_id": "55d80fbf-9d72-47b3-b4ae-f9baa2a5de5a",
+  "api_url": "https://open-trade-api-production.up.railway.app/api/v1",
+  "app_url": "https://app.hoopstreet.space",
+  "services": {
+    "api": "bf440b3a-3e8b-4aa7-84f7-b3bb7683c83f",
+    "web": "673a3234-1ca7-44cd-81d3-4f802c154746"
+  },
+  "source_parity_verified": false,
+  "required_backend_fields": [
+    "d1_api_token",
+    "d1_database_id",
+    "clerk_enabled",
+    "clerk_issuer",
+    "clerk_jwks_url"
+  ],
+  "note": "Production uses D1 and Clerk. The repository must reproduce those backends before any deployment. This manifest contains no credentials."
+}
