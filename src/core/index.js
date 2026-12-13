@@ -202,7 +202,7 @@ class BinanceTradingIntegration {
     this.featureToggle.setActive('vipLoan', permissionChecks.vipLoan, 'VIP Loan permission verified');
     this.featureToggle.setActive('binancePay', permissionChecks.binancePay, 'Binance Pay permission verified');
     this.featureToggle.setActive('web3Dapp', permissionChecks.web3, 'Web3 DApp permission verified');
-    this.featureToggle.setState('binanceWeb3Connect', permissionChecks.web3, 'Web3 Connect permission verified');
+    this.featureToggle.setActive('binanceWeb3Connect', permissionChecks.web3, 'Web3 Connect permission verified');
     this.featureToggle.setActive('agenticWallet', permissionChecks.agenticWallet, 'Agentic Wallet permission verified');
     this.featureToggle.setActive('predictionTrading', permissionChecks.prediction, 'Prediction Trading permission verified');
 
