@@ -11,7 +11,7 @@ class CopyTradingService {
     this.featureToggle = featureToggle;
     this.audit = auditLogger;
     this.tradeLimits = tradeLimits;
-    _activeCopies = new Map();
+    this._activeCopies = new Map();
   }
 
   async checkPermissions() {
