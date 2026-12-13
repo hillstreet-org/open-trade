@@ -1,0 +1,38 @@
+{
+  "name": "binance-trading-integration",
+  "version": "0.1.0",
+  "description": "Binance trading integration scaffold — testnet/sandbox first, no withdrawal",
+  "private": true,
+  "main": "src/core/index.js",
+  "scripts": {
+    "start": "node src/cli.js",
+    "status": "node -e \"require('./src/core/index.js').then(m => console.log('OK'))\"",
+    "init": "node src/cli.js init",
+    "balances": "node src/cli.js balances",
+    "limits": "node src/cli.js limits",
+    "features": "node src/cli.js features",
+    "audit": "node src/cli.js audit"
+  },
+  "bin": {
+    "binance-trade": "src/cli.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "binance",
+    "trading",
+    "testnet",
+    "crypto",
+    "audit"
+  ],
+  "license": "UNLICENSED",
+  "author": "",
+  "type": "commonjs",
+  "dependencies": {
+    "@binance/convert": "^6.0.13",
+    "@binance/simple-earn": "^16.0.13",
+    "@binance/spot": "^35.0.3",
+    "@binance/staking": "^9.0.13"
+  }
+}
