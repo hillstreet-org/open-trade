@@ -1,1 +1,306 @@
-LyoqCiAqIEJpbmFuY2UgVHJhZGluZyBJbnRlZ3JhdGlvbiAtIFByb2Zlc3Npb25hbCBDb25maWd1cmF0aW9uCiAqIAogKiBTdXBwb3J0cyBBTEwgQmluYW5jZSBtYXJrZXRzOiBTcG90LCBGdXR1cmVzIChVU0RTLU0sIENPSU4tTSksIE9wdGlvbnMsCiAqIE1hcmdpbiwgUG9ydGZvbGlvIE1hcmdpbiwgQWxnbyBUcmFkaW5nLCBDb3B5IFRyYWRpbmcsIFN0YWtpbmcsIEVhcm4sCiAqIENyeXB0byBMb2FuLCBWSVAgTG9hbiwgQmluYW5jZSBQYXksIFdlYjMsIEFnZW50aWMgV2FsbGV0LCBhbmQgbW9yZS4KICogCiAqIFdpdGhkcmF3YWwgaXMgZXhwbGljaXRseSBE SVNBQkxFRCBhbmQgd2lsbCBub3QgYmUgZW5hYmxlZC4KICovCgpjb25zdCBjb25maWcgPSB7CiAgLy8gQmluYW5jZSBBUEkgY3JlZGVudGlhbHMgKHN0b3JlZCBpbiBPcGVuQ2xhdyBzZWNyZXQgc3RvcmUsIG5vdCBoZXJlKQogIGJpbmFuY2U6IHsKICAgIGFwaUtleVJlZjogJyR7c2VjcmV0OkJJTkFOQ0VfQVBJX0tFWX0nLAogICAgYXBpU2VjcmV0UmVmOiAnJHtzZWNyZXQ6QklOQU5DRV9BUElfU0VDUkVUfScsCiAgICAvLyBCYXNlIFVSTHMgZm9yIGFsbCBCaW5hbmNlIG1hcmtldHMuCiAgICAvLyBgYmFzZVVybGAgaXMgZGVyaXZlZCBmcm9tIGBtb2RlYCBhdCB0aGUgYm90dG9tIG9mIHRoaXMgZmlsZSBzbyB0aGF0CiAgICAvLyB0ZXN0bmV0IG1vZGUgY2FuIG5ldmVyIHNpbGVudGx5IHBvaW50IGF0IHRoZSBwcm9kdWN0aW9uIGVuZHBvaW50LgogICAgYmFzZVVybDogJ2h0dHBzOi8vdGVzdG5ldC5iaW5hbmNlLnZpc2lvbicsCiAgICB0ZXN0bmV0QmFzZVVybDogJ2h0dHBzOi8vdGVzdG5ldC5iaW5hbmNlLnZpc2lvbicsCiAgICBsaXZlQmFzZVVybDogJ2h0dHBzOi8vYXBpLmJpbmFuY2UuY29tJywKICAgIC8vIE1hcmtldC1zcGVjaWZpYyBiYXNlIFVSTHMKICAgIG1hcmtldHM6IHsKICAgICAgc3BvdDogJ2h0dHBzOi8vYXBpLmJpbmFuY2UuY29tJywKICAgICAgZnV0dXJlc1VzZHM6ICdodHRwczovL2ZhcGkuYmluYW5jZS5jb20nLAogICAgICBmdXR1cmVzQ29pbjogJ2h0dHBzOi8vZGFwaS5iaW5hbmNlLmNvbScsCiAgICAgIG9wdGlvbnM6ICdodHRwczovL3ZhcGkuYmluYW5jZS5jb20nLAogICAgICBtYXJnaW46ICdodHRwczovL2FwaS5iaW5hbmNlLmNvbScsCiAgICAgIHBvcnRmb2xpb01hcmdpbjogJ2h0dHBzOi8vYXBpLmJpbmFuY2UuY29tJywKICAgICAgc3Rha2luZzogJ2h0dHBzOi8vYXBpLmJpbmFuY2UuY29tJywKICAgICAgc2ltcGxlRWFybjogJ2h0dHBzOi8vYXBpLmJpbmFuY2UuY29tJywKICAgICAgY3J5cHRvTG9hbjogJ2h0dHBzOi8vYXBpLmJpbmFuY2UuY29tJywKICAgICAgdmlwTG9hbjogJ2h0dHBzOi8vYXBpLmJpbmFuY2UuY29tJywKICAgICAgYmluYW5jZVBheTogJ2h0dHBzOi8vYXBpLmJpbmFuY2UuY29tJywKICAgICAgd2ViMzogJ2h0dHBzOi8vYXBpLmJpbmFuY2UuY29tJywKICAgICAgYWdlbnRpY1dhbGxldDogJ2h0dHBzOi8vYXBpLmJpbmFuY2UuY29tJywKICAgICAgYWxnb1RyYWRpbmc6ICdodHRwczovL2FwaS5iaW5hbmNlLmNvbScsCiAgICAgIGNvcHlUcmFkaW5nOiAnaHR0cHM6Ly9hcGkuYmluYW5jZS5jb20nLAogICAgfSwKICAgIHdlYnNvY2tldFVybDogJ3dzczovL3N0cmVhbS5iaW5hbmNlLmNvbTo5NDQzJywKICAgIHRlc3RuZXRXZWJzb2NrZXRVcmw6ICd3c3M6Ly90ZXN0bmV0LmJpbmFuY2UudmlzaW9uL3dzJywKICAgIC8vIFJFU1QgQVBJIHJhdGUgbGltaXRzCiAgICByYXRlTGltaXQ6IHsKICAgICAgcmVxdWVzdHNQZXJNaW51dGU6IDEyMDAsCiAgICAgIG9yZGVyc1BlclNlY29uZDogMTAsCiAgICB9LAogIH0sCgogIC8vIE1vZGU6ICd0ZXN0bmV0JyB8ICdsaXZlJy4gRGVmYXVsdHMgdG8gdGVzdG5ldC4gTmV2ZXIgZGVmYXVsdCB0byBsaXZlLgogIG1vZGU6IHByb2Nlc3MuZW52LkJJTkFOQ0VfTU9ERSB8fCAndGVzdG5ldCcsCgogIC8vIFdpdGhkcmF3YWwgaXMgcGVybWFuZW50bHkgZGlzYWJsZWQuIFRoaXMgaXMgbm90IGNvbmZpZ3VyYWJsZS4KICB3aXRoZHJhd2FsOiB7CiAgICBlbmFibGVkOiBmYWxzZSwKICAgIHJlYXNvbjogJ1VzZXIgcmVxdWlyZW1lbnQ6IHdpdGhkcmF3YWwgZnVuY3Rpb25hbGl0eSBleGNsdWRlZCBmcm9tIHRoaXMgaW50ZWdyYXRpb24uJywKICB9LAoKICAvLyBGZWF0dXJlIHRvZ2dsZXMg4oCUIEFMTCBCaW5hbmNlIG1hcmtldHMgc3VwcG9ydGVkCiAgLy8gRWFjaCBmZWF0dXJlIGhhczoKICAvLyAgLSByZXF1ZXN0ZWQ6IHdoYXQgdGhlIHVzZXIgYXNrZWQgZm9yIChVSSBzZXR0aW5nKQogIC8vICAtIGFjdGl2ZTogd2hldGhlciB0aGUgYmFja2VuZCBoYXMgaXQgYWN0dWFsbHkgZW5hYmxlZCAoZGVwZW5kcyBvbiBCaW5hbmNlIHBlcm1pc3Npb25zKQogIGZlYXR1cmVzOiB7CiAgICAvLyBDb3JlIFRyYWRpbmcKICAgIGJvdFRyYWRpbmc6IHsgcmVxdWVzdGVkOiB0cnVlLCBhY3RpdmU6IGZhbHNlIH0sCiAgICBzcG90VHJhZGluZzogeyByZXF1ZXN0ZWQ6IHRydWUsIGFjdGl2ZTogZmFsc2UgfSwKICAgIGZ1dHVyZXNVc2RzVHJhZGluZzogeyByZXF1ZXN0ZWQ6IHRydWUsIGFjdGl2ZTogZmFsc2UgfSwKICAgIGZ1dHVyZXNDb2luVHJhZGluZzogeyByZXF1ZXN0ZWQ6IHRydWUsIGFjdGl2ZTogZmFsc2UgfSwKICAgIG9wdGlvbnNUcmFkaW5nOiB7IHJlcXVlc3RlZDogdHJ1ZSwgYWN0aXZlOiBmYWxzZSB9LAogICAgbWFyZ2luVHJhZGluZzogeyByZXF1ZXN0ZWQ6IHRydWUsIGFjdGl2ZTogZmFsc2UgfSwKICAgIHBvcnRmb2xpb01hcmdpblRyYWRpbmc6IHsgcmVxdWVzdGVkOiB0cnVlLCBhY3RpdmU6IGZhbHNlIH0sCiAgICBwb3J0Zm9saW9NYXJnaW5Qcm9UcmFkaW5nOiB7IHJlcXVlc3RlZDogdHJ1ZSwgYWN0aXZlOiBmYWxzZSB9LAogICAgYWxnb1RyYWRpbmc6IHsgcmVxdWVzdGVkOiB0cnVlLCBhY3RpdmU6IGZhbHNlIH0sCiAgICBjb3B5VHJhZGluZzogeyByZXF1ZXN0ZWQ6IHRydWUsIGFjdGl2ZTogZmFsc2UgfSwKICAgIHNwb3RCbG9ja01hdGNoaW5nOiB7IHJlcXVlc3RlZDogdHJ1ZSwgYWN0aXZlOiBmYWxzZSB9LAogICAgCiAgICAvLyBJbnZlc3RtZW50ICYgU2VydmljZXMKICAgIHN0YWtpbmc6IHsgcmVxdWVzdGVkOiB0cnVlLCBhY3RpdmU6IGZhbHNlIH0sCiAgICBzaW1wbGVFYXJuOiB7IHJlcXVlc3RlZDogdHJ1ZSwgYWN0aXZlOiBmYWxzZSB9LAogICAgYWR2YW5jZWRFYXJuOiB7IHJlcXVlc3RlZDogdHJ1ZSwgYWN0aXZlOiBmYWxzZSB9LAogICAgY3J5cHRvTG9hbjogeyByZXF1ZXN0ZWQ6IHRydWUsIGFjdGl2ZTogZmFsc2UgfSwKICAgIHZpcExvYW46IHsgcmVxdWVzdGVkOiB0cnVlLCBhY3RpdmU6IGZhbHNlIH0sCiAgICBpbnN0aXR1dGlvbmFsTG9hbjogeyByZXF1ZXN0ZWQ6IHRydWUsIGFjdGl2ZTogZmFsc2UgfSwKICAgIHJlYmF0ZTogeyByZXF1ZXN0ZWQ6IHRydWUsIGFjdGl2ZTogZmFsc2UgfSwKICAgIGJpbmFuY2VQYXk6IHsgcmVxdWVzdGVkOiB0cnVlLCBhY3RpdmU6IGZhbHNlIH0sCiAgICBiaW5hbmNlUGF5T25jaGFpbjogeyByZXF1ZXN0ZWQ6IHRydWUsIGFjdGl2ZTogZmFsc2UgfSwKICAgIAogICAgLy8gV2ViMyAmIERBcHBzCiAgICB3ZWIzRGFwcDogeyByZXF1ZXN0ZWQ6IHRydWUsIGFjdGl2ZTogZmFsc2UgfSwKICAgIGJpbmFuY2VXZWIzQ29ubmVjdDogeyByZXF1ZXN0ZWQ6IHRydWUsIGFjdGl2ZTogZmFsc2UgfSwKICAgIHRhc2tWZXJpZmljYXRpb246IHsgcmVxdWVzdGVkOiB0cnVlLCBhY3RpdmU6IGZhbHNlIH0sCiAgICBvcGVuUGxhdGZvcm06IHsgcmVxdWVzdGVkOiB0cnVlLCBhY3RpdmU6IGZhbHNlIH0sCiAgICBhZ2VudGljV2FsbGV0OiB7IHJlcXVlc3RlZDogdHJ1ZSwgYWN0aXZlOiBmYWxzZSB9LAogICAgd2FsbGV0U2tpbGxzOiB7IHJlcXVlc3RlZDogdHJ1ZSwgYWN0aXZlOiBmYWxzZSB9LAogICAgcHJlZGljdGlvblRyYWRpbmc6IHsgcmVxdWVzdGVkOiB0cnVlLCBhY3RpdmU6IGZhbHNlIH0sCiAgICAKICAgIC8vIEluc3RpdHV0aW9uYWwKICAgIHN1YkFjY291bnQ6IHsgcmVxdWVzdGVkOiB0cnVlLCBhY3RpdmU6IGZhbHNlIH0sCiAgICBiaW5hbmNlTGluazogeyByZXF1ZXN0ZWQ6IHRydWUsIGFjdGl2ZTogZmFsc2UgfSwKICAgIHZpcFNlcnZpY2U6IHsgcmVxdWVzdGVkOiB0cnVlLCBhY3RpdmU6IGZhbHNlIH0sCiAgICBwb3J0Zm9saW9BY2NvdW50OiB7IHJlcXVlc3RlZDogdHJ1ZSwgYWN0aXZlOiBmYWxzZSB9LAogICAgbGlua1BsdXM6IHsgcmVxdWVzdGVkOiB0cnVlLCBhY3RpdmU6IGZhbHNlIH0sCiAgICAKICAgIC8vIEFJIEFnZW50ICYgQXV0b21hdGlvbgogICAgYXV0b1N0YWtlOiB7IHJlcXVlc3RlZDogdHJ1ZSwgYWN0aXZlOiBmYWxzZSB9LAogICAgYXV0b1N1YnNjcmliZTogeyByZXF1ZXN0ZWQ6IHRydWUsIGFjdGl2ZTogZmFsc2UgfSwKICAgIGVhcm5SZXdhcmRzOiB7IHJlcXVlc3RlZDogdHJ1ZSwgYWN0aXZlOiBmYWxzZSB9LAogICAgdGFza1Jld2FyZHM6IHsgcmVxdWVzdGVkOiB0cnVlLCBhY3RpdmU6IGZhbHNlIH0sCiAgICByZWFsdGltZUJhbGFuY2VTeW5jOiB7IHJlcXVlc3RlZDogdHJ1ZSwgYWN0aXZlOiBmYWxzZSB9LAogICAgY29pbkNvbnZlcnNpb246IHsgcmVxdWVzdGVkOiB0cnVlLCBhY3RpdmU6IGZhbHNlIH0sCiAgICByZWFsdGltZURhdGFWaXN1YWxzOiB7IHJlcXVlc3RlZDogdHJ1ZSwgYWN0aXZlOiBmYWxzZSB9LAogICAgYWdlbnRpY0FpVHJhZGluZzogeyByZXF1ZXN0ZWQ6IHRydWUsIGFjdGl2ZTogZmFsc2UgfSwKICAgIHNlbGZMZWFybmluZzogeyByZXF1ZXN0ZWQ6IHRydWUsIGFjdGl2ZTogZmFsc2UgfSwKICAgIGF1dG9EZWNpc2lvbk1ha2luZzogeyByZXF1ZXN0ZWQ6IHRydWUsIGFjdGl2ZTogZmFsc2UgfSwKICAgIHByb2ZpdGFibGVQcmlvcml0eTogeyByZXF1ZXN0ZWQ6IHRydWUsIGFjdGl2ZTogZmFsc2UgfSwKICB9LAoKICAvLyBCYWNrZW5kLWVuZm9yY2VkIHRyYWRlIGxpbWl0cyAoZW5mb3JjZWQgaW4gY29kZSwgbm90IGp1c3QgVUkpCiAgdHJhZGVMaW1pdHM6IHsKICAgIG1heFBvc2l0aW9uU2l6ZVVzZHQ6IDEwMDAwLCAgICAgICAgLy8gbWF4IFVTRFQgcGVyIHNpbmdsZSB0cmFkZQogICAgbWF4RGFpbHlMb3NzVXNkdDogNTAwMCwgICAgICAgICAgICAvLyBtYXggVVNEVCBsb3NzIHBlciBkYXkKICAgIG1heE9wZW5PcmRlcnM6IDUwLCAgICAgICAgICAgICAgICAgLy8gbWF4IHNpbXVsdGFuZW91cyBvcGVuIG9yZGVycwogICAgbWluT3JkZXJTaXplVXNkdDogNSwgICAgICAgICAgICAgICAvLyBtaW4gVVNEVCBwZXIgdHJhZGUKICAgIG1heFNsaXBwYWdlUGVyY2VudDogMi4wLCAgICAgICAgICAgLy8gbWF4IGFsbG93ZWQgc2xpcHBhZ2UgJQogICAgbWF4TGV2ZXJhZ2U6IDEyNSwgICAgICAgICAgICAgICAgICAvLyBtYXggbGV2ZXJhZ2UgZm9yIGZ1dHVyZXMKICAgIG1heE1hcmdpblJhdGlvOiAwLjUsICAgICAgICAgICAgICAgLy8gbWF4IG1hcmdpbiByYXRpbyBmb3IgbWFyZ2luIHRyYWRpbmcKICAgIGFsbG93ZWRQYWlyczogWwogICAgICAvLyBTcG90IHBhaXJzIOKAlCB0d28td2F5CiAgICAgICdCVEMvVVNEVCcsICdVU0RUL0JUQycsICdFVEgvVVNEVCcsICdVU0RUL0VUSCcsICdCTkIvVVNEVCcsICdVU0RUL0JOQicsCiAgICAgICdTT0wvVVNEVCcsICdVU0RUL1NPTCcsICdBREEvVVNEVCcsICdVU0RUL0FEQScsICdYUlAvVVNEVCcsICdVU0RUL1hSUCcsCiAgICAgICdET0dFL1VTRFQnLCAnVVNEVC9ET0dFJywgJ1RSWC9VU0RUJywgJ1VTRFQvVFJYJywgJ1RPTi9VU0RUJywgJ1VTRFQvVE9OJywKICAgICAgJ0RPVC9VU0RUJywgJ1VTRFQvRE9UJywgJ0xJTksvVVNEVCcsICdVU0RUL0xJTksnLCAnTUFUSUMvVVNEVCcsICdVU0RUL01BVElDJywKICAgICAgJ0VUSC9CVEMnLCAnQlRDL0VUSCcsICdCTkIvQlRDJywgJ0JUQy9CTkInLCAnU09ML0JUQycsICdCVEMvU09MJywKICAgICAgJ0FEQS9CVEMnLCAnQlRDL0FEQScsICdYUlAvQlRDJywgJ0JUQy9YUlAnLCAnRE9HRS9CVEMnLCAnQlRDL0RPR0UnLAogICAgICAnQk5CL0VUSCcsICdFVEgvQk5CJywgJ1NPTC9CTkInLCAnQk5CL1NPTCcsICdBREEvQk5CJywgJ0JOQi9BREEnLAogICAgICAnQlRDL1VTREMnLCAnVVNEQy9CVEMnLCAnRVRIL1VTREMnLCAnVVNEQy9FVEgnLCAnQk5CL1VTREMnLCAnVVNEQy9CTkInLAogICAgICAnU09ML1VTREMnLCAnVVNEQy9TT0wnLCAnQURBL1VTREMnLCAnVVNEQy9BREEnLCAnWFJQL1VTREMnLCAnVVNEQy9YUlAnLAogICAgICAnQlRDL0VVUicsICdFVVIvQlRDJywgJ0VUSC9FVVInLCAnRVVSL0VUSCcsICdCTkIvRVVSJywgJ0VVUi9CTkInLAogICAgICAnQlRDL1VTRDEnLCAnVVNEMS9CVEMnLCAnRVRIL1VTRDEnLCAnVVNEMS9FVEgnLCAnQk5CL1VTRDEnLCAnVVNEMS9CTkInLAogICAgICAnQlRDL1VTRCcsICdVU0QvQlRDJywgJ0VUSC9VU0QnLCAnVVNEL0VUSCcsICdCTkIvVVNEJywgJ1VTRC9CTkInLAogICAgICAnU09ML0VUSCcsICdFVEgvU09MJywgJ1BPTC9CTkInLCAnQk5CL1BPTCcsCiAgICAgICdVU0RDL1VTRFQnLCAnVVNEVC9VU0RDJywgJ1VTRFQvVVNEJywgJ1VTRC9VU0RUJywgJ1VTREMvVVNEJywgJ1VTRC9VU0RDJywKICAgICAgLy8gRnV0dXJlcyBwYWlycwogICAgICAnQlRDL1VTRFQ6VVNEVCcsICdFVEgvVVNEVDpVU0RUJywgJ0JOQi9VU0RUOlVTRFQnLCAnU09ML1VTRFQ6VVNEVCcsCiAgICAgICdBREEvVVNEVDpVU0RUJywgJ1hSUC9VU0RUOlVTRFQnLCAnRE9HRS9VU0RUOlVTRFQnLCAnVFJYL1VTRFQ6VVNEVCcsCiAgICAgICdUT04vVVNEVDpVU0RUJywgJ0RPVC9VU0RUOlVTRFQnLCAnTElOSy9VU0RUOlVTRFQnLCAnTUFUSUMvVVNEVDpVU0RUJywKICAgICAgLy8gQ29pbi1NIGZ1dHVyZXMgcGFpcnMKICAgICAgJ0JUQy9VU0Q6VVNEJywgJ0VUSC9VU0Q6VVNEJywgJ0JOQi9VU0Q6VVNEJywgJ1NPTC9VU0Q6VVNEJywKICAgICAgJ0FEQS9VU0Q6VVNEJywgJ1hSUC9VU0Q6VVNEJywgJ0RPR0UvVVNEOlVTRCcsICdUUlgvVVNEOlVTRCcsCiAgICBdLAogIH0sCgogIC8vIFN1cHBvcnRlZCBjb252ZXJzaW9uIHBhaXJzIOKAlCB0d28td2F5IGZvciBhbGwgbWFqb3IgY29pbnMKICBjb252ZXJzaW9uUGFpcnM6IFsKICAgIC8vIEJUQyB0d28td2F5CiAgICB7IHN5bWJvbDogJ0JUQ1VTRFQnLCBiYXNlOiAnQlRDJywgcXVvdGU6ICdVU0RUJywgbGFiZWw6ICdCVEMvVVNEVCcsIG1hcmtldDogJ3Nwb3QnIH0sCiAgICB7IHN5bWJvbDogJ1VTRFRCVEMnLCBiYXNlOiAnVVNEVCcsIHF1b3RlOiAnQlRDJywgbGFiZWw6ICdVU0RUL0JUQycsIG1hcmtldDogJ3Nwb3QnIH0sCiAgICB7IHN5bWJvbDogJ0JUQ0VVUicsIGJhc2U6ICdCVEMnLCBxdW90ZTogJ0VVUicsIGxhYmVsOiAnQlRDL0VVUicsIG1hcmtldDogJ3Nwb3QnIH0sCiAgICB7IHN5bWJvbDogJ0VVUkJUQycsIGJhc2U6ICdFVVInLCBxdW90ZTogJ0JUQycsIGxhYmVsOiAnRVVSL0JUQycsIG1hcmtldDogJ3Nwb3QnIH0sCiAgICB7IHN5bWJvbDogJ0JUQ1VTRCcsIGJhc2U6ICdCVEMnLCBxdW90ZTogJ1VTRCcsIGxhYmVsOiAnQlRDL1VTRCcsIG1hcmtldDogJ3Nwb3QnIH0sCiAgICB7IHN5bWJvbDogJ1VTREJUQycsIGJhc2U6ICdVU0QnLCBxdW90ZTogJ0JUQycsIGxhYmVsOiAnVVNEL0JUQycsIG1hcmtldDogJ3Nwb3QnIH0sCiAgICAvLyBFVEggdHdvLXdheQogICAgeyBzeW1ib2w6ICdFVEhVU0RUJywgYmFzZTogJ0VUSCcsIHF1b3RlOiAnVVNEVCcsIGxhYmVsOiAnRVRIL1VTRFQnLCBtYXJrZXQ6ICdzcG90JyB9LAogICAgeyBzeW1ib2w6ICdVU0RURVRIJywgYmFzZTogJ1VTRFQnLCBxdW90ZTogJ0VUSCcsIGxhYmVsOiAnVVNEVC9FVEgnLCBtYXJrZXQ6ICdzcG90JyB9LAogICAgeyBzeW1ib2w6ICdFVEhFVVInLCBiYXNlOiAnRVRIJywgcXVvdGU6ICdFVVInLCBsYWJlbDogJ0VUSC9FVVInLCBtYXJrZXQ6ICdzcG90JyB9LAogICAgeyBzeW1ib2w6ICdFVVJFVEgnLCBiYXNlOiAnRVVSJywgcXVvdGU6ICdFVEgnLCBsYWJlbDogJ0VVUi9FVEgnLCBtYXJrZXQ6ICdzcG90JyB9LAogICAgeyBzeW1ib2w6ICdFVEhVU0QnLCBiYXNlOiAnRVRIJywgcXVvdGU6ICdVU0QnLCBsYWJlbDogJ0VUSC9VU0QnLCBtYXJrZXQ6ICdzcG90JyB9LAogICAgeyBzeW1ib2w6ICdVU0RFVEgnLCBiYXNlOiAnVVNEJywgcXVvdGU6ICdFVEgnLCBsYWJlbDogJ1VTRC9FVEgnLCBtYXJrZXQ6ICdzcG90JyB9LAogICAgLy8gQk5CIHR3by13YXkKICAgIHsgc3ltYm9sOiAnQk5CVVNEVCcsIGJhc2U6ICdCTkInLCBxdW90ZTogJ1VTRFQnLCBsYWJlbDogJ0JOQi9VU0RUJywgbWFya2V0OiAnc3BvdCcgfSwKICAgIHsgc3ltYm9sOiAnVVNEVEJOQicsIGJhc2U6ICdVU0RUJywgcXVvdGU6ICdCTkInLCBsYWJlbDogJ1VTRFQvQk5CJywgbWFya2V0OiAnc3BvdCcgfSwKICAgIHsgc3ltYm9sOiAnQk5CRVVSJywgYmFzZTogJ0JOQicsIHF1b3RlOiAnRVVSJywgbGFiZWw6ICdCTkIvRVVSJywgbWFya2V0OiAnc3BvdCcgfSwKICAgIHsgc3ltYm9sOiAnRVVSQk5CJywgYmFzZTogJ0VVUicsIHF1b3RlOiAnQk5CJywgbGFiZWw6ICdFVVIvQk5CJywgbWFya2V0OiAnc3BvdCcgfSwKICAgIHsgc3ltYm9sOiAnQk5CVVNEJywgYmFzZTogJ0JOQicsIHF1b3RlOiAnVVNEJywgbGFiZWw6ICdCTkIvVVNEJywgbWFya2V0OiAnc3BvdCcgfSwKICAgIHsgc3ltYm9sOiAnVVNEQk5CJywgYmFzZTogJ1VTRCcsIHF1b3RlOiAnQk5CJywgbGFiZWw6ICdVU0QvQk5CJywgbWFya2V0OiAnc3BvdCcgfSwKICAgIC8vIFNPTCB0d28td2F5CiAgICB7IHN5bWJvbDogJ1NPTFVTRFQnLCBiYXNlOiAnU09MJywgcXVvdGU6ICdVU0RUJywgbGFiZWw6ICdTT0wvVVNEVCcsIG1hcmtldDogJ3Nwb3QnIH0sCiAgICB7IHN5bWJvbDogJ1VTRFRTT0wnLCBiYXNlOiAnVVNEVCcsIHF1b3RlOiAnU09MJywgbGFiZWw6ICdVU0RUL1NPTCcsIG1hcmtldDogJ3Nwb3QnIH0sCiAgICB7IHN5bWJvbDogJ1NPTEVVUicsIGJhc2U6ICdTT0wnLCBxdW90ZTogJ0VVUicsIGxhYmVsOiAnU09ML0VVUicsIG1hcmtldDogJ3Nwb3QnIH0sCiAgICB7IHN5bWJvbDogJ0VVUlNPTCcsIGJhc2U6ICdFVVInLCBxdW90ZTogJ1NPTCcsIGxhYmVsOiAnRVVSL1NPTCcsIG1hcmtldDogJ3Nwb3QnIH0sCiAgICB7IHN5bWJvbDogJ1NPTFVTRCcsIGJhc2U6ICdTT0wnLCBxdW90ZTogJ1VTRCcsIGxhYmVsOiAnU09ML1VTRCcsIG1hcmtldDogJ3Nwb3QnIH0sCiAgICB7IHN5bWJvbDogJ1VTRFNPTCcsIGJhc2U6ICdVU0QnLCBxdW90ZTogJ1NPTCcsIGxhYmVsOiAnVVNEL1NPTCcsIG1hcmtldDogJ3Nwb3QnIH0sCiAgICAvLyBBREEgdHdvLXdheQogICAgeyBzeW1ib2w6ICdBREFVU0RUJywgYmFzZTogJ0FEQScsIHF1b3RlOiAnVVNEVCcsIGxhYmVsOiAnQURBL1VTRFQnLCBtYXJrZXQ6ICdzcG90JyB9LAogICAgeyBzeW1ib2w6ICdVU0RUQURBJywgYmFzZTogJ1VTRFQnLCBxdW90ZTogJ0FEQScsIGxhYmVsOiAnVVNEVC9BREEnLCBtYXJrZXQ6ICdzcG90JyB9LAogICAgeyBzeW1ib2w6ICdBREFFVVInLCBiYXNlOiAnQURBJywgcXVvdGU6ICdFVVInLCBsYWJlbDogJ0FEQS9FVVInLCBtYXJrZXQ6ICdzcG90JyB9LAogICAgeyBzeW1ib2w6ICdFVVJBREEnLCBiYXNlOiAnRVVSJywgcXVvdGU6ICdBREEnLCBsYWJlbDogJ0VVUi9BREEnLCBtYXJrZXQ6ICdzcG90JyB9LAogICAgLy8gWFJQIHR3by13YXkKICAgIHsgc3ltYm9sOiAnWFJQVVNEVCcsIGJhc2U6ICdYUlAnLCBxdW90ZTogJ1VTRFQnLCBsYWJlbDogJ1hSUC9VU0RUJywgbWFya2V0OiAnc3BvdCcgfSwKICAgIHsgc3ltYm9sOiAnVVNEVFhSUCcsIGJhc2U6ICdVU0RUJywgcXVvdGU6ICdYUlAnLCBsYWJlbDogJ1VTRFQvWFJQJywgbWFya2V0OiAnc3BvdCcgfSwKICAgIHsgc3ltYm9sOiAnWFJQRVVSJywgYmFzZTogJ1hSUCcsIHF1b3RlOiAnRVVSJywgbGFiZWw6ICdYUlAvRVVSJywgbWFya2V0OiAnc3BvdCcgfSwKICAgIHsgc3ltYm9sOiAnRVVSWFJQJywgYmFzZTogJ0VVUicsIHF1b3RlOiAnWFJQJywgbGFiZWw6ICdFVVIvWFJQJywgbWFya2V0OiAnc3BvdCcgfSwKICAgIC8vIERPR0UgdHdvLXdheQogICAgeyBzeW1ib2w6ICdET0dFVVNEVCcsIGJhc2U6ICdET0dFJywgcXVvdGU6ICdVU0RUJywgbGFiZWw6ICdET0dFL1VTRFQnLCBtYXJrZXQ6ICdzcG90JyB9LAogICAgeyBzeW1ib2w6ICdVU0RURE9HRScsIGJhc2U6ICdVU0RUJywgcXVvdGU6ICdET0dFJywgbGFiZWw6ICdVU0RUL0RPR0UnLCBtYXJrZXQ6ICdzcG90JyB9LAogICAgLy8gVFJYIHR3by13YXkKICAgIHsgc3ltYm9sOiAnVFJYVVNEVCcsIGJhc2U6ICdUUlgnLCBxdW90ZTogJ1VTRFQnLCBsYWJlbDogJ1RSWC9VU0RUJywgbWFya2V0OiAnc3BvdCcgfSwKICAgIHsgc3ltYm9sOiAnVVNEVFRSWCcsIGJhc2U6ICdVU0RUJywgcXVvdGU6ICdUUlgnLCBsYWJlbDogJ1VTRFQvVFJYJywgbWFya2V0OiAnc3BvdCcgfSwKICAgIC8vIFRPTiB0d28td2F5CiAgICB7IHN5bWJvbDogJ1RPTlVTRFQnLCBiYXNlOiAnVE9OJywgcXVvdGU6ICdVU0RUJywgbGFiZWw6ICdUT04vVVNEVCcsIG1hcmtldDogJ3Nwb3QnIH0sCiAgICB7IHN5bWJvbDogJ1VTRFQuVE9OJywgYmFzZTogJ1VTRFQnLCBxdW90ZTogJ1RPTicsIGxhYmVsOiAnVVNEVC9UT04nLCBtYXJrZXQ6ICdzcG90JyB9LAogICAgLy8gRE9UIHR3by13YXkKICAgIHsgc3ltYm9sOiAnRE9UVVNEVCcsIGJhc2U6ICdET1QnLCBxdW90ZTogJ1VTRFQnLCBsYWJlbDogJ0RPVC9VU0RUJywgbWFya2V0OiAnc3BvdCcgfSwKICAgIHsgc3ltYm9sOiAnVVNEVC5ET1QnLCBiYXNlOiAnVVNEVCcsIHF1b3RlOiAnRE9UJywgbGFiZWw6ICdVU0RUL0RPVCcsIG1hcmtldDogJ3Nwb3QnIH0sCiAgICAvLyBMSU5LIHR3by13YXkKICAgIHsgc3ltYm9sOiAnTElOS1VTRFQnLCBiYXNlOiAnTElOSycsIHF1b3RlOiAnVVNEVCcsIGxhYmVsOiAnTElOSy9VU0RUJywgbWFya2V0OiAnc3BvdCcgfSwKICAgIHsgc3ltYm9sOiAnVVNEVC5MSU5LJywgYmFzZTogJ1VTRFQnLCBxdW90ZTogJ0xJTksnLCBsYWJlbDogJ1VTRFQvTElOSycsIG1hcmtldDogJ3Nwb3QnIH0sCiAgICAvLyBNQVRJQyB0d28td2F5CiAgICB7IHN5bWJvbDogJ01BVElDVVNEVCcsIGJhc2U6ICdNQVRJQycsIHF1b3RlOiAnVVNEVCcsIGxhYmVsOiAnTUFUSUMvVVNEVCcsIG1hcmtldDogJ3Nwb3QnIH0sCiAgICB7IHN5bWJvbDogJ1VTRFQuTUFUSUMnLCBiYXNlOiAnVVNEVCcsIHF1b3RlOiAnTUFUSUMnLCBsYWJlbDogJ1VTRFQvTUFUSUMnLCBtYXJrZXQ6ICdzcG90JyB9LAogICAgLy8gQlRDIHBhaXJzICh0d28td2F5KQogICAgeyBzeW1ib2w6ICdFVEhCVEMnLCBiYXNlOiAnRVRIJywgcXVvdGU6ICdCVEMnLCBsYWJlbDogJ0VUSC9CVEMnLCBtYXJrZXQ6ICdzcG90JyB9LAogICAgeyBzeW1ib2w6ICdCVENFVEgnLCBiYXNlOiAnQlRDJywgcXVvdGU6ICdFVEgnLCBsYWJlbDogJ0JUQy9FVEgnLCBtYXJrZXQ6ICdzcG90JyB9LAogICAgeyBzeW1ib2w6ICdCTkJCVEMnLCBiYXNlOiAnQk5CJywgcXVvdGU6ICdCVEMnLCBsYWJlbDogJ0JOQi9CVEMnLCBtYXJrZXQ6ICdzcG90JyB9LAogICAgeyBzeW1ib2w6ICdCVENCTkInLCBiYXNlOiAnQlRDJywgcXVvdGU6ICdCTkInLCBsYWJlbDogJ0JUQy9CTkInLCBtYXJrZXQ6ICdzcG90JyB9LAogICAgeyBzeW1ib2w6ICdTT0xCVEMnLCBiYXNlOiAnU09MJywgcXVvdGU6ICdCVEMnLCBsYWJlbDogJ1NPTC9CVEMnLCBtYXJrZXQ6ICdzcG90JyB9LAogICAgeyBzeW1ib2w6ICdCVENTT0wnLCBiYXNlOiAnQlRDJywgcXVvdGU6ICdTT0wnLCBsYWJlbDogJ0JUQy9TT0wnLCBtYXJrZXQ6ICdzcG90JyB9LAogICAgeyBzeW1ib2w6ICdBREFCVEMnLCBiYXNlOiAnQURBJywgcXVvdGU6ICdCVEMnLCBsYWJlbDogJ0FEQS9CVEMnLCBtYXJrZXQ6ICdzcG90JyB9LAogICAgeyBzeW1ib2w6ICdCVENBREEnLCBiYXNlOiAnQlRDJywgcXVvdGU6ICdBREEnLCBsYWJlbDogJ0JUQy9BREEnLCBtYXJrZXQ6ICdzcG90JyB9LAogICAgeyBzeW1ib2w6ICdYUlBCVEMnLCBiYXNlOiAnWFJQJywgcXVvdGU6ICdCVEMnLCBsYWJlbDogJ1hSUC9CVEMnLCBtYXJrZXQ6ICdzcG90JyB9LAogICAgeyBzeW1ib2w6ICdCVENYUlAnLCBiYXNlOiAnQlRDJywgcXVvdGU6ICdYUlAnLCBsYWJlbDogJ0JUQy9YUlAnLCBtYXJrZXQ6ICdzcG90JyB9LAogICAgeyBzeW1ib2w6ICdET0dFQlRDJywgYmFzZTogJ0RPR0UnLCBxdW90ZTogJ0JUQycsIGxhYmVsOiAnRE9HRS9CVEMnLCBtYXJrZXQ6ICdzcG90JyB9LAogICAgeyBzeW1ib2w6ICdCVENET0dFJywgYmFzZTogJ0JUQycsIHF1b3RlOiAnRE9HRScsIGxhYmVsOiAnQlRDL0RPR0UnLCBtYXJrZXQ6ICdzcG90JyB9LAogICAgLy8gVVNEQyBwYWlycyAodHdvLXdheSkKICAgIHsgc3ltYm9sOiAnQlRDVVNEQycsIGJhc2U6ICdCVEMnLCBxdW90ZTogJ1VTREMnLCBsYWJlbDogJ0JUQy9VU0RDJywgbWFya2V0OiAnc3BvdCcgfSwKICAgIHsgc3ltYm9sOiAnVVNEQ0JUQycsIGJhc2U6ICdVU0RDJywgcXVvdGU6ICdCVEMnLCBsYWJlbDogJ1VTREMvQlRDJywgbWFya2V0OiAnc3BvdCcgfSwKICAgIHsgc3ltYm9sOiAnRVRIVVNEQycsIGJhc2U6ICdFVEgnLCBxdW90ZTogJ1VTREMnLCBsYWJlbDogJ0VUSC9VU0RDJywgbWFya2V0OiAnc3BvdCcgfSwKICAgIHsgc3ltYm9sOiAnVVNEQ0VUSCcsIGJhc2U6ICdVU0RDJywgcXVvdGU6ICdFVEgnLCBsYWJlbDogJ1VTREMvRVRIJywgbWFya2V0OiAnc3BvdCcgfSwKICAgIHsgc3ltYm9sOiAnQk5CVVNEQycsIGJhc2U6ICdCTkInLCBxdW90ZTogJ1VTREMnLCBsYWJlbDogJ0JOQi9VU0RDJywgbWFya2V0OiAnc3BvdCcgfSwKICAgIHsgc3ltYm9sOiAnVVNEQ0JOQicsIGJhc2U6ICdVU0RDJywgcXVvdGU6ICdCTkInLCBsYWJlbDogJ1VTREMvQk5CJywgbWFya2V0OiAnc3BvdCcgfSwKICAgIHsgc3ltYm9sOiAnU09MVVNEQycsIGJhc2U6ICdTT0wnLCBxdW90ZTogJ1VTREMnLCBsYWJlbDogJ1NPTC9VU0RDJywgbWFya2V0OiAnc3BvdCcgfSwKICAgIHsgc3ltYm9sOiAnVVNEQ1NPTCcsIGJhc2U6ICdVU0RDJywgcXVvdGU6ICdTT0wnLCBsYWJlbDogJ1VTREMvU09MJywgbWFya2V0OiAnc3BvdCcgfSwKICAgIHsgc3ltYm9sOiAnQURBVVNEQycsIGJhc2U6ICdBREEnLCBxdW90ZTogJ1VTREMnLCBsYWJlbDogJ0FEQS9VU0RDJywgbWFya2V0OiAnc3BvdCcgfSwKICAgIHsgc3ltYm9sOiAnVVNEQ0FEQScsIGJhc2U6ICdVU0RDJywgcXVvdGU6ICdBREEnLCBsYWJlbDogJ1VTREMvQURBJywgbWFya2V0OiAnc3BvdCcgfSwKICAgIHsgc3ltYm9sOiAnWFJQVVNEQycsIGJhc2U6ICdYUlAnLCBxdW90ZTogJ1VTREMnLCBsYWJlbDogJ1hSUC9VU0RDJywgbWFya2V0OiAnc3BvdCcgfSwKICAgIHsgc3ltYm9sOiAnVVNEQ1hSUCcsIGJhc2U6ICdVU0RDJywgcXVvdGU6ICdYUlAnLCBsYWJlbDogJ1VTREMvWFJQJywgbWFya2V0OiAnc3BvdCcgfSwKICAgIC8vIFN0YWJsZWNvaW4gcGFpcnMgKHR3by13YXkpCiAgICB7IHN5bWJvbDogJ1VTRENVU0RUJywgYmFzZTogJ1VTREMnLCBxdW90ZTogJ1VTRFQnLCBsYWJlbDogJ1VTREMvVVNEVCcsIG1hcmtldDogJ3Nwb3QnIH0sCiAgICB7IHN5bWJvbDogJ1VTRFRVU0RDJywgYmFzZTogJ1VTRFQnLCBxdW90ZTogJ1VTREMnLCBsYWJlbDogJ1VTRFQvVVNEQycsIG1hcmtldDogJ3Nwb3QnIH0sCiAgICB7IHN5bWJvbDogJ1RVU0RVU0RUJywgYmFzZTogJ1RVU0QnLCBxdW90ZTogJ1VTRFQnLCBsYWJlbDogJ1RVU0QvVVNEVCcsIG1hcmtldDogJ3Nwb3QnIH0sCiAgICB7IHN5bWJvbDogJ1VTRFQuVFVTRCcsIGJhc2U6ICdVU0RUJywgcXVvdGU6ICdUVVNEJywgbGFiZWw6ICdVU0RUL1RVU0QnLCBtYXJrZXQ6ICdzcG90JyB9LAogICAgeyBzeW1ib2w6ICdVU0RQVVNEVCcsIGJhc2U6ICdVU0RQJywgcXVvdGU6ICdVU0RUJywgbGFiZWw6ICdVU0RQL1VTRFQnLCBtYXJrZXQ6ICdzcG90JyB9LAogICAgeyBzeW1ib2w6ICdVU0RULlVTRFAnLCBiYXNlOiAnVVNEVCcsIHF1b3RlOiAnVVNEUCcsIGxhYmVsOiAnVVNEVC9VU0RQJywgbWFya2V0OiAnc3BvdCcgfSwKICAgIC8vIEZ1dHVyZXMgcGFpcnMgKFVTRFMtTSkKICAgIHsgc3ltYm9sOiAnQlRDVVNEVF9QRVJQJywgYmFzZTogJ0JUQycsIHF1b3RlOiAnVVNEVCcsIGxhYmVsOiAnQlRDL1VTRFQ6VVNEVCcsIG1hcmtldDogJ2Z1dHVyZXNVc2RzJyB9LAogICAgeyBzeW1ib2w6ICdFVEhVU0RUX1BFUlAnLCBiYXNlOiAnRVRIJywgcXVvdGU6ICdVU0RUJywgbGFiZWw6ICdFVEgvVVNEVDpVU0RUJywgbWFya2V0OiAnZnV0dXJlc1VzZHMnIH0sCiAgICB7IHN5bWJvbDogJ0JOQlVTRFRfUEVSUCcsIGJhc2U6ICdCTkInLCBxdW90ZTogJ1VTRFQnLCBsYWJlbDogJ0JOQi9VU0RUOlVTRFQnLCBtYXJrZXQ6ICdmdXR1cmVzVXNkcycgfSwKICAgIHsgc3ltYm9sOiAnU09MVVNEVF9QRVJQJywgYmFzZTogJ1NPTCcsIHF1b3RlOiAnVVNEVCcsIGxhYmVsOiAnU09ML1VTRFQ6VVNEVCcsIG1hcmtldDogJ2Z1dHVyZXNVc2RzJyB9LAogICAgLy8gRnV0dXJlcyBwYWlycyAoQ09JTi1NKQogICAgeyBzeW1ib2w6ICdCVENVU0RfUEVSUCcsIGJhc2U6ICdCVEMnLCBxdW90ZTogJ1VTRCcsIGxhYmVsOiAnQlRDL1VTRDpVU0QnLCBtYXJrZXQ6ICdmdXR1cmVzQ29pbicgfSwKICAgIHsgc3ltYm9sOiAnRVRIVVNEX1BFUlAnLCBiYXNlOiAnRVRIJywgcXVvdGU6ICdVU0QnLCBsYWJlbDogJ0VUSC9VU0Q6VVNEJywgbWFya2V0OiAnZnV0dXJlc0NvaW4nIH0sCiAgICB7IHN5bWJvbDogJ0JOQlVTRF9QRVJQJywgYmFzZTogJ0JOQicsIHF1b3RlOiAnVVNEJywgbGFiZWw6ICdCTkIvVVNEOlVTRCcsIG1hcmtldDogJ2Z1dHVyZXNDb2luJyB9LAogICAgeyBzeW1ib2w6ICdTT0xVU0RfUEVSUCcsIGJhc2U6ICdTT0wnLCBxdW90ZTogJ1VTRCcsIGxhYmVsOiAnU09ML1VTRDpVU0QnLCBtYXJrZXQ6ICdmdXR1cmVzQ29pbicgfSwKICBdLAoKICAvLyBNYXJrZXRzIEJpbmFuY2UgZG9lcyBOT1Qgb2ZmZXIgZGlyZWN0bHkKICB1bnN1cHBvcnRlZE1hcmtldHM6IFsnZ29sZCcsICdmb3JleCcsICdjb21tb2RpdGllcycsICdyZWFsLWVzdGF0ZSddLAoKICAvLyBBdWRpdCBsb2dnaW5nCiAgYXVkaXQ6IHsKICAgIGVuYWJsZWQ6IHRydWUsCiAgICBsb2dGaWxlOiAnLi9sb2dzL2F1ZGl0LmxvZycsCiAgICBtYXhGaWxlU2l6ZU1iOiAxMCwKICB9LAoKICAvLyBSZWFsdGltZSBzeW5jIGludGVydmFsIChtcykgZm9yIGJhbGFuY2UgcG9sbGluZwogIHN5bmNJbnRlcnZhbE1zOiAzMDAwMCwKCiAgLy8gQUkgQWdlbnQgY29uZmlndXJhdGlvbgogIGFnZW50aWM6IHsKICAgIGVuYWJsZWQ6IHRydWUsCiAgICBzZWxmTGVhcm5pbmc6IHRydWUsCiAgICBhdXRvRGVjaXNpb25NYWtpbmc6IHRydWUsCiAgICBwcm9maXRhYmxlUHJpb3JpdHk6IHRydWUsCiAgICByZWFsdGltZVN5bmM6IHRydWUsCiAgICB3ZWJTZWFyY2g6IHRydWUsCiAgICBza2lsbHM6IHRydWUsCiAgICBwbHVnaW5zOiB0cnVlLAogICAgdG9vbHM6IHRydWUsCiAgICBleHRlcm5hbEFjY2VzczogdHJ1ZSwKICB9LAoKICAvLyBBSSBBZ2VudCBlYXJuaW5nIG1ldGhvZHMKICBlYXJuaW5nTWV0aG9kczogWwogICAgJ2F1dG9fc3Rha2UnLAogICAgJ2F1dG9fc3Vic2NyaWJlJywKICAgICdlYXJuX3Jld2FyZHMnLAogICAgJ3Rhc2tfcmV3YXJkcycsCiAgICAnYm90X3RyYWRpbmcnLAogICAgJ2FyYml0cmFnZScsCiAgICAnbWFya2V0X21ha2luZycsCiAgICAnY29weV90cmFkaW5nJywKICAgICdyZWZlcnJhbCcsCiAgICAndGFza19jb21wbGV0aW9uJywKICBdLAoKICAvLyBTdXBwb3J0ZWQgQUkgYWdlbnQgZnJhbWV3b3JrcwogIGFnZW50RnJhbWV3b3JrczogWydPcGVuQ2xhdycsICdMYW5nQ2hhaW4nLCAnQ3Jld0FJJywgJ0JpbmFuY2UgQWdlbnQgT1MnLCAnTUNQIFNlcnZlciddLAp9OwoKLy8gRGVyaXZlIHRoZSBhY3RpdmUgUkVTVCBiYXNlIFVSTCBmcm9tIHRoZSBtb2RlLiBEZWZhdWx0cyB0byB0ZXN0bmV0LCBzbyBhCi8vIG1pc3NpbmcvdHlwbydkIEJJTkFOQ0VfTU9ERSBjYW4gbmV2ZXIgcm91dGUgb3JkZXJzIHRvIHByb2R1Y3Rpb24uCmNvbmZpZy5iaW5hbmNlLmJhc2VVcmwgPSBjb25maWcubW9kZSA9PT0gJ2xpdmUnCiAgPyBjb25maWcuYmluYW5jZS5saXZlQmFzZVVybAogIDogY29uZmlnLmJpbmFuY2UudGVzdG5ldEJhc2VVcmw7Cgptb2R1bGUuZXhwb3J0cyA9IGNvbmZpZzs=
+/**
+ * Binance Trading Integration - Professional Configuration
+ * 
+ * Supports ALL Binance markets: Spot, Futures (USDS-M, COIN-M), Options,
+ * Margin, Portfolio Margin, Algo Trading, Copy Trading, Staking, Earn,
+ * Crypto Loan, VIP Loan, Binance Pay, Web3, Agentic Wallet, and more.
+ * 
+ * Withdrawal is explicitly DISABLED and will not be enabled.
+ */
+
+const config = {
+  // Binance API credentials (stored in OpenClaw secret store, not here)
+  binance: {
+    apiKeyRef: '${secret:BINANCE_API_KEY}',
+    apiSecretRef: '${secret:BINANCE_API_SECRET}',
+    // Base URLs for all Binance markets.
+    // `baseUrl` is derived from `mode` at the bottom of this file so that
+    // testnet mode can never silently point at the production endpoint.
+    baseUrl: 'https://testnet.binance.vision',
+    testnetBaseUrl: 'https://testnet.binance.vision',
+    liveBaseUrl: 'https://api.binance.com',
+    // Market-specific base URLs
+    markets: {
+      spot: 'https://api.binance.com',
+      futuresUsds: 'https://fapi.binance.com',
+      futuresCoin: 'https://dapi.binance.com',
+      options: 'https://vapi.binance.com',
+      margin: 'https://api.binance.com',
+      portfolioMargin: 'https://api.binance.com',
+      staking: 'https://api.binance.com',
+      simpleEarn: 'https://api.binance.com',
+      cryptoLoan: 'https://api.binance.com',
+      vipLoan: 'https://api.binance.com',
+      binancePay: 'https://api.binance.com',
+      web3: 'https://api.binance.com',
+      agenticWallet: 'https://api.binance.com',
+      algoTrading: 'https://api.binance.com',
+      copyTrading: 'https://api.binance.com',
+    },
+    websocketUrl: 'wss://stream.binance.com:9443',
+    testnetWebsocketUrl: 'wss://testnet.binance.vision/ws',
+    // REST API rate limits
+    rateLimit: {
+      requestsPerMinute: 1200,
+      ordersPerSecond: 10,
+    },
+  },
+
+  // Mode: 'testnet' | 'live'. Defaults to testnet. Never default to live.
+  mode: process.env.BINANCE_MODE || 'testnet',
+
+  // Withdrawal is permanently disabled. This is not configurable.
+  withdrawal: {
+    enabled: false,
+    reason: 'User requirement: withdrawal functionality excluded from this integration.',
+  },
+
+  // Feature toggles — ALL Binance markets supported
+  // Each feature has:
+  //  - requested: what the user asked for (UI setting)
+  //  - active: whether the backend has it actually enabled (depends on Binance permissions)
+  features: {
+    // Core Trading
+    botTrading: { requested: true, active: false },
+    spotTrading: { requested: true, active: false },
+    futuresUsdsTrading: { requested: true, active: false },
+    futuresCoinTrading: { requested: true, active: false },
+    optionsTrading: { requested: true, active: false },
+    marginTrading: { requested: true, active: false },
+    portfolioMarginTrading: { requested: true, active: false },
+    portfolioMarginProTrading: { requested: true, active: false },
+    algoTrading: { requested: true, active: false },
+    copyTrading: { requested: true, active: false },
+    spotBlockMatching: { requested: true, active: false },
+    
+    // Investment & Services
+    staking: { requested: true, active: false },
+    simpleEarn: { requested: true, active: false },
+    advancedEarn: { requested: true, active: false },
+    cryptoLoan: { requested: true, active: false },
+    vipLoan: { requested: true, active: false },
+    institutionalLoan: { requested: true, active: false },
+    rebate: { requested: true, active: false },
+    binancePay: { requested: true, active: false },
+    binancePayOnchain: { requested: true, active: false },
+    
+    // Web3 & DApps
+    web3Dapp: { requested: true, active: false },
+    binanceWeb3Connect: { requested: true, active: false },
+    taskVerification: { requested: true, active: false },
+    openPlatform: { requested: true, active: false },
+    agenticWallet: { requested: true, active: false },
+    walletSkills: { requested: true, active: false },
+    predictionTrading: { requested: true, active: false },
+    
+    // Institutional
+    subAccount: { requested: true, active: false },
+    binanceLink: { requested: true, active: false },
+    vipService: { requested: true, active: false },
+    portfolioAccount: { requested: true, active: false },
+    linkPlus: { requested: true, active: false },
+    
+    // AI Agent & Automation
+    autoStake: { requested: true, active: false },
+    autoSubscribe: { requested: true, active: false },
+    earnRewards: { requested: true, active: false },
+    taskRewards: { requested: true, active: false },
+    realtimeBalanceSync: { requested: true, active: false },
+    coinConversion: { requested: true, active: false },
+    realtimeDataVisuals: { requested: true, active: false },
+    agenticAiTrading: { requested: true, active: false },
+    selfLearning: { requested: true, active: false },
+    autoDecisionMaking: { requested: true, active: false },
+    profitablePriority: { requested: true, active: false },
+  },
+
+  // Backend-enforced trade limits (enforced in code, not just UI)
+  tradeLimits: {
+    maxPositionSizeUsdt: 10000,        // max USDT per single trade
+    maxDailyLossUsdt: 5000,            // max USDT loss per day
+    maxOpenOrders: 50,                 // max simultaneous open orders
+    minOrderSizeUsdt: 5,               // min USDT per trade
+    maxSlippagePercent: 2.0,           // max allowed slippage %
+    maxLeverage: 125,                  // max leverage for futures
+    maxMarginRatio: 0.5,               // max margin ratio for margin trading
+    allowedPairs: [
+      // Spot pairs — two-way
+      'BTC/USDT', 'USDT/BTC', 'ETH/USDT', 'USDT/ETH', 'BNB/USDT', 'USDT/BNB',
+      'SOL/USDT', 'USDT/SOL', 'ADA/USDT', 'USDT/ADA', 'XRP/USDT', 'USDT/XRP',
+      'DOGE/USDT', 'USDT/DOGE', 'TRX/USDT', 'USDT/TRX', 'TON/USDT', 'USDT/TON',
+      'DOT/USDT', 'USDT/DOT', 'LINK/USDT', 'USDT/LINK', 'MATIC/USDT', 'USDT/MATIC',
+      'ETH/BTC', 'BTC/ETH', 'BNB/BTC', 'BTC/BNB', 'SOL/BTC', 'BTC/SOL',
+      'ADA/BTC', 'BTC/ADA', 'XRP/BTC', 'BTC/XRP', 'DOGE/BTC', 'BTC/DOGE',
+      'BNB/ETH', 'ETH/BNB', 'SOL/BNB', 'BNB/SOL', 'ADA/BNB', 'BNB/ADA',
+      'BTC/USDC', 'USDC/BTC', 'ETH/USDC', 'USDC/ETH', 'BNB/USDC', 'USDC/BNB',
+      'SOL/USDC', 'USDC/SOL', 'ADA/USDC', 'USDC/ADA', 'XRP/USDC', 'USDC/XRP',
+      'BTC/EUR', 'EUR/BTC', 'ETH/EUR', 'EUR/ETH', 'BNB/EUR', 'EUR/BNB',
+      'BTC/USD1', 'USD1/BTC', 'ETH/USD1', 'USD1/ETH', 'BNB/USD1', 'USD1/BNB',
+      'BTC/USD', 'USD/BTC', 'ETH/USD', 'USD/ETH', 'BNB/USD', 'USD/BNB',
+      'SOL/ETH', 'ETH/SOL', 'POL/BNB', 'BNB/POL',
+      'USDC/USDT', 'USDT/USDC', 'USDT/USD', 'USD/USDT', 'USDC/USD', 'USD/USDC',
+      // Futures pairs
+      'BTC/USDT:USDT', 'ETH/USDT:USDT', 'BNB/USDT:USDT', 'SOL/USDT:USDT',
+      'ADA/USDT:USDT', 'XRP/USDT:USDT', 'DOGE/USDT:USDT', 'TRX/USDT:USDT',
+      'TON/USDT:USDT', 'DOT/USDT:USDT', 'LINK/USDT:USDT', 'MATIC/USDT:USDT',
+      // Coin-M futures pairs
+      'BTC/USD:USD', 'ETH/USD:USD', 'BNB/USD:USD', 'SOL/USD:USD',
+      'ADA/USD:USD', 'XRP/USD:USD', 'DOGE/USD:USD', 'TRX/USD:USD',
+    ],
+  },
+
+  // Supported conversion pairs — two-way for all major coins
+  conversionPairs: [
+    // BTC two-way
+    { symbol: 'BTCUSDT', base: 'BTC', quote: 'USDT', label: 'BTC/USDT', market: 'spot' },
+    { symbol: 'USDTBTC', base: 'USDT', quote: 'BTC', label: 'USDT/BTC', market: 'spot' },
+    { symbol: 'BTCEUR', base: 'BTC', quote: 'EUR', label: 'BTC/EUR', market: 'spot' },
+    { symbol: 'EURBTC', base: 'EUR', quote: 'BTC', label: 'EUR/BTC', market: 'spot' },
+    { symbol: 'BTCUSD', base: 'BTC', quote: 'USD', label: 'BTC/USD', market: 'spot' },
+    { symbol: 'USDBTC', base: 'USD', quote: 'BTC', label: 'USD/BTC', market: 'spot' },
+    // ETH two-way
+    { symbol: 'ETHUSDT', base: 'ETH', quote: 'USDT', label: 'ETH/USDT', market: 'spot' },
+    { symbol: 'USDTETH', base: 'USDT', quote: 'ETH', label: 'USDT/ETH', market: 'spot' },
+    { symbol: 'ETHEUR', base: 'ETH', quote: 'EUR', label: 'ETH/EUR', market: 'spot' },
+    { symbol: 'EURETH', base: 'EUR', quote: 'ETH', label: 'EUR/ETH', market: 'spot' },
+    { symbol: 'ETHUSD', base: 'ETH', quote: 'USD', label: 'ETH/USD', market: 'spot' },
+    { symbol: 'USDETH', base: 'USD', quote: 'ETH', label: 'USD/ETH', market: 'spot' },
+    // BNB two-way
+    { symbol: 'BNBUSDT', base: 'BNB', quote: 'USDT', label: 'BNB/USDT', market: 'spot' },
+    { symbol: 'USDTBNB', base: 'USDT', quote: 'BNB', label: 'USDT/BNB', market: 'spot' },
+    { symbol: 'BNBEUR', base: 'BNB', quote: 'EUR', label: 'BNB/EUR', market: 'spot' },
+    { symbol: 'EURBNB', base: 'EUR', quote: 'BNB', label: 'EUR/BNB', market: 'spot' },
+    { symbol: 'BNBUSD', base: 'BNB', quote: 'USD', label: 'BNB/USD', market: 'spot' },
+    { symbol: 'USDBNB', base: 'USD', quote: 'BNB', label: 'USD/BNB', market: 'spot' },
+    // SOL two-way
+    { symbol: 'SOLUSDT', base: 'SOL', quote: 'USDT', label: 'SOL/USDT', market: 'spot' },
+    { symbol: 'USDTSOL', base: 'USDT', quote: 'SOL', label: 'USDT/SOL', market: 'spot' },
+    { symbol: 'SOLEUR', base: 'SOL', quote: 'EUR', label: 'SOL/EUR', market: 'spot' },
+    { symbol: 'EURSOL', base: 'EUR', quote: 'SOL', label: 'EUR/SOL', market: 'spot' },
+    { symbol: 'SOLUSD', base: 'SOL', quote: 'USD', label: 'SOL/USD', market: 'spot' },
+    { symbol: 'USDSOL', base: 'USD', quote: 'SOL', label: 'USD/SOL', market: 'spot' },
+    // ADA two-way
+    { symbol: 'ADAUSDT', base: 'ADA', quote: 'USDT', label: 'ADA/USDT', market: 'spot' },
+    { symbol: 'USDTADA', base: 'USDT', quote: 'ADA', label: 'USDT/ADA', market: 'spot' },
+    { symbol: 'ADAEUR', base: 'ADA', quote: 'EUR', label: 'ADA/EUR', market: 'spot' },
+    { symbol: 'EURADA', base: 'EUR', quote: 'ADA', label: 'EUR/ADA', market: 'spot' },
+    // XRP two-way
+    { symbol: 'XRPUSDT', base: 'XRP', quote: 'USDT', label: 'XRP/USDT', market: 'spot' },
+    { symbol: 'USDTXRP', base: 'USDT', quote: 'XRP', label: 'USDT/XRP', market: 'spot' },
+    { symbol: 'XRPEUR', base: 'XRP', quote: 'EUR', label: 'XRP/EUR', market: 'spot' },
+    { symbol: 'EURXRP', base: 'EUR', quote: 'XRP', label: 'EUR/XRP', market: 'spot' },
+    // DOGE two-way
+    { symbol: 'DOGEUSDT', base: 'DOGE', quote: 'USDT', label: 'DOGE/USDT', market: 'spot' },
+    { symbol: 'USDTDOGE', base: 'USDT', quote: 'DOGE', label: 'USDT/DOGE', market: 'spot' },
+    // TRX two-way
+    { symbol: 'TRXUSDT', base: 'TRX', quote: 'USDT', label: 'TRX/USDT', market: 'spot' },
+    { symbol: 'USDTTRX', base: 'USDT', quote: 'TRX', label: 'USDT/TRX', market: 'spot' },
+    // TON two-way
+    { symbol: 'TONUSDT', base: 'TON', quote: 'USDT', label: 'TON/USDT', market: 'spot' },
+    { symbol: 'USDT.TON', base: 'USDT', quote: 'TON', label: 'USDT/TON', market: 'spot' },
+    // DOT two-way
+    { symbol: 'DOTUSDT', base: 'DOT', quote: 'USDT', label: 'DOT/USDT', market: 'spot' },
+    { symbol: 'USDT.DOT', base: 'USDT', quote: 'DOT', label: 'USDT/DOT', market: 'spot' },
+    // LINK two-way
+    { symbol: 'LINKUSDT', base: 'LINK', quote: 'USDT', label: 'LINK/USDT', market: 'spot' },
+    { symbol: 'USDT.LINK', base: 'USDT', quote: 'LINK', label: 'USDT/LINK', market: 'spot' },
+    // MATIC two-way
+    { symbol: 'MATICUSDT', base: 'MATIC', quote: 'USDT', label: 'MATIC/USDT', market: 'spot' },
+    { symbol: 'USDT.MATIC', base: 'USDT', quote: 'MATIC', label: 'USDT/MATIC', market: 'spot' },
+    // BTC pairs (two-way)
+    { symbol: 'ETHBTC', base: 'ETH', quote: 'BTC', label: 'ETH/BTC', market: 'spot' },
+    { symbol: 'BTCETH', base: 'BTC', quote: 'ETH', label: 'BTC/ETH', market: 'spot' },
+    { symbol: 'BNBBTC', base: 'BNB', quote: 'BTC', label: 'BNB/BTC', market: 'spot' },
+    { symbol: 'BTCBNB', base: 'BTC', quote: 'BNB', label: 'BTC/BNB', market: 'spot' },
+    { symbol: 'SOLBTC', base: 'SOL', quote: 'BTC', label: 'SOL/BTC', market: 'spot' },
+    { symbol: 'BTCSOL', base: 'BTC', quote: 'SOL', label: 'BTC/SOL', market: 'spot' },
+    { symbol: 'ADABTC', base: 'ADA', quote: 'BTC', label: 'ADA/BTC', market: 'spot' },
+    { symbol: 'BTCADA', base: 'BTC', quote: 'ADA', label: 'BTC/ADA', market: 'spot' },
+    { symbol: 'XRPBTC', base: 'XRP', quote: 'BTC', label: 'XRP/BTC', market: 'spot' },
+    { symbol: 'BTCXRP', base: 'BTC', quote: 'XRP', label: 'BTC/XRP', market: 'spot' },
+    { symbol: 'DOGEBTC', base: 'DOGE', quote: 'BTC', label: 'DOGE/BTC', market: 'spot' },
+    { symbol: 'BTCDOGE', base: 'BTC', quote: 'DOGE', label: 'BTC/DOGE', market: 'spot' },
+    // USDC pairs (two-way)
+    { symbol: 'BTCUSDC', base: 'BTC', quote: 'USDC', label: 'BTC/USDC', market: 'spot' },
+    { symbol: 'USDCBTC', base: 'USDC', quote: 'BTC', label: 'USDC/BTC', market: 'spot' },
+    { symbol: 'ETHUSDC', base: 'ETH', quote: 'USDC', label: 'ETH/USDC', market: 'spot' },
+    { symbol: 'USDCETH', base: 'USDC', quote: 'ETH', label: 'USDC/ETH', market: 'spot' },
+    { symbol: 'BNBUSDC', base: 'BNB', quote: 'USDC', label: 'BNB/USDC', market: 'spot' },
+    { symbol: 'USDCBNB', base: 'USDC', quote: 'BNB', label: 'USDC/BNB', market: 'spot' },
+    { symbol: 'SOLUSDC', base: 'SOL', quote: 'USDC', label: 'SOL/USDC', market: 'spot' },
+    { symbol: 'USDCSOL', base: 'USDC', quote: 'SOL', label: 'USDC/SOL', market: 'spot' },
+    { symbol: 'ADAUSDC', base: 'ADA', quote: 'USDC', label: 'ADA/USDC', market: 'spot' },
+    { symbol: 'USDCADA', base: 'USDC', quote: 'ADA', label: 'USDC/ADA', market: 'spot' },
+    { symbol: 'XRPUSDC', base: 'XRP', quote: 'USDC', label: 'XRP/USDC', market: 'spot' },
+    { symbol: 'USDCXRP', base: 'USDC', quote: 'XRP', label: 'USDC/XRP', market: 'spot' },
+    // Stablecoin pairs (two-way)
+    { symbol: 'USDCUSDT', base: 'USDC', quote: 'USDT', label: 'USDC/USDT', market: 'spot' },
+    { symbol: 'USDTUSDC', base: 'USDT', quote: 'USDC', label: 'USDT/USDC', market: 'spot' },
+    { symbol: 'TUSDUSDT', base: 'TUSD', quote: 'USDT', label: 'TUSD/USDT', market: 'spot' },
+    { symbol: 'USDT.TUSD', base: 'USDT', quote: 'TUSD', label: 'USDT/TUSD', market: 'spot' },
+    { symbol: 'USDPUSDT', base: 'USDP', quote: 'USDT', label: 'USDP/USDT', market: 'spot' },
+    { symbol: 'USDT.USDP', base: 'USDT', quote: 'USDP', label: 'USDT/USDP', market: 'spot' },
+    // Futures pairs (USDS-M)
+    { symbol: 'BTCUSDT_PERP', base: 'BTC', quote: 'USDT', label: 'BTC/USDT:USDT', market: 'futuresUsds' },
+    { symbol: 'ETHUSDT_PERP', base: 'ETH', quote: 'USDT', label: 'ETH/USDT:USDT', market: 'futuresUsds' },
+    { symbol: 'BNBUSDT_PERP', base: 'BNB', quote: 'USDT', label: 'BNB/USDT:USDT', market: 'futuresUsds' },
+    { symbol: 'SOLUSDT_PERP', base: 'SOL', quote: 'USDT', label: 'SOL/USDT:USDT', market: 'futuresUsds' },
+    // Futures pairs (COIN-M)
+    { symbol: 'BTCUSD_PERP', base: 'BTC', quote: 'USD', label: 'BTC/USD:USD', market: 'futuresCoin' },
+    { symbol: 'ETHUSD_PERP', base: 'ETH', quote: 'USD', label: 'ETH/USD:USD', market: 'futuresCoin' },
+    { symbol: 'BNBUSD_PERP', base: 'BNB', quote: 'USD', label: 'BNB/USD:USD', market: 'futuresCoin' },
+    { symbol: 'SOLUSD_PERP', base: 'SOL', quote: 'USD', label: 'SOL/USD:USD', market: 'futuresCoin' },
+  ],
+
+  // Markets Binance does NOT offer directly
+  unsupportedMarkets: ['gold', 'forex', 'commodities', 'real-estate'],
+
+  // Audit logging
+  audit: {
+    enabled: true,
+    logFile: './logs/audit.log',
+    maxFileSizeMb: 10,
+  },
+
+  // Realtime sync interval (ms) for balance polling
+  syncIntervalMs: 30000,
+
+  // AI Agent configuration
+  agentic: {
+    enabled: true,
+    selfLearning: true,
+    autoDecisionMaking: true,
+    profitablePriority: true,
+    realtimeSync: true,
+    webSearch: true,
+    skills: true,
+    plugins: true,
+    tools: true,
+    externalAccess: true,
+  },
+
+  // AI Agent earning methods
+  earningMethods: [
+    'auto_stake',
+    'auto_subscribe',
+    'earn_rewards',
+    'task_rewards',
+    'bot_trading',
+    'arbitrage',
+    'market_making',
+    'copy_trading',
+    'referral',
+    'task_completion',
+  ],
+
+  // Supported AI agent frameworks
+  agentFrameworks: ['OpenClaw', 'LangChain', 'CrewAI', 'Binance Agent OS', 'MCP Server'],
+};
+
+// Derive the active REST base URL from the mode. Defaults to testnet, so a
+// missing/typo'd BINANCE_MODE can never route orders to production.
+config.binance.baseUrl = config.mode === 'live'
+  ? config.binance.liveBaseUrl
+  : config.binance.testnetBaseUrl;
+
+module.exports = config;
