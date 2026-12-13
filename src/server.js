@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Binance Trading Integration — HTTP Server
+ * Binance Trading Integration — HTTP Server (Professional Edition)
  * 
  * Wraps the CLI as an HTTP server for deployment to hoopstreet.space.
- * Provides REST endpoints for all trading operations.
+ * Provides REST endpoints for ALL trading operations across all markets.
  */
 
 const http = require('http');
@@ -15,7 +15,6 @@ const HOST = process.env.HOST || '0.0.0.0';
 let integration = null;
 
 async function startServer() {
-  // Initialize integration with credentials from environment
   if (!process.env.BINANCE_API_KEY || !process.env.BINANCE_API_SECRET) {
     console.error('ERROR: BINANCE_API_KEY and BINANCE_API_SECRET environment variables are required');
     process.exit(1);
@@ -39,7 +38,7 @@ async function startServer() {
 const server = http.createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json');
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, DELETE');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
 
   if (req.method === 'OPTIONS') {
@@ -98,13 +97,16 @@ const server = http.createServer(async (req, res) => {
 
     // Toggle feature
     if (pathname === '/features/:name' && method === 'POST') {
-      // Not implemented in simple handler - use CLI instead
-      res.writeHead(501);
-      res.end(JSON.stringify({ error: 'Use CLI for feature toggles' }));
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const params = JSON.parse(body);
+      const result = await integration.setFeature(params.name, params.requested);
+      res.writeHead(200);
+      res.end(JSON.stringify(result));
       return;
     }
 
-    // Place order
+    // Spot order
     if (pathname === '/order' && method === 'POST') {
       let body = '';
       for await (const chunk of req) body += chunk;
@@ -132,6 +134,182 @@ const server = http.createServer(async (req, res) => {
       for await (const chunk of req) body += chunk;
       const { symbol, orderId } = JSON.parse(body);
       const result = await integration.orderService.getOrderStatus(symbol, orderId);
+      res.writeHead(200);
+      res.end(JSON.stringify(result));
+      return;
+    }
+
+    // Futures order
+    if (pathname === '/futures/order' && method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const params = JSON.parse(body);
+      const result = await integration.futuresService.placeFuturesOrder(params);
+      res.writeHead(200);
+      res.end(JSON.stringify(result));
+      return;
+    }
+
+    // Options order
+    if (pathname === '/options/order' && method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const params = JSON.parse(body);
+      const result = await integration.optionsService.placeOptionsOrder(params);
+      res.writeHead(200);
+      res.end(JSON.stringify(result));
+      return;
+    }
+
+    // Margin order
+    if (pathname === '/margin/order' && method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const params = JSON.parse(body);
+      const result = await integration.marginService.placeMarginOrder(params);
+      res.writeHead(200);
+      res.end(JSON.stringify(result));
+      return;
+    }
+
+    // Portfolio margin order
+    if (pathname === '/portfolio-margin/order' && method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const params = JSON.parse(body);
+      const result = await integration.portfolioMarginService.placePortfolioMarginOrder(params);
+      res.writeHead(200);
+      res.end(JSON.stringify(result));
+      return;
+    }
+
+    // Algo order
+    if (pathname === '/algo/order' && method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const params = JSON.parse(body);
+      const result = await integration.algoTradingService.createAlgoOrder(params);
+      res.writeHead(200);
+      res.end(JSON.stringify(result));
+      return;
+    }
+
+    // Copy trader
+    if (pathname === '/copy/trader' && method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const params = JSON.parse(body);
+      const result = await integration.copyTradingService.copyTrader(params);
+      res.writeHead(200);
+      res.end(JSON.stringify(result));
+      return;
+    }
+
+    // Stake
+    if (pathname === '/stake' && method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const params = JSON.parse(body);
+      const result = await integration.stakingService.stakeAsset(params);
+      res.writeHead(200);
+      res.end(JSON.stringify(result));
+      return;
+    }
+
+    // Subscribe earn
+    if (pathname === '/earn/subscribe' && method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const params = JSON.parse(body);
+      const result = await integration.simpleEarnService.subscribeProduct(params);
+      res.writeHead(200);
+      res.end(JSON.stringify(result));
+      return;
+    }
+
+    // Borrow crypto
+    if (pathname === '/loan/borrow' && method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const params = JSON.parse(body);
+      const result = await integration.cryptoLoanService.borrowCrypto(params);
+      res.writeHead(200);
+      res.end(JSON.stringify(result));
+      return;
+    }
+
+    // VIP loan
+    if (pathname === '/vip-loan/borrow' && method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const params = JSON.parse(body);
+      const result = await integration.vipLoanService.borrowVipLoan(params);
+      res.writeHead(200);
+      res.end(JSON.stringify(result));
+      return;
+    }
+
+    // Pay
+    if (pathname === '/pay' && method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const params = JSON.parse(body);
+      const result = await integration.binancePayService.createPayment(params);
+      res.writeHead(200);
+      res.end(JSON.stringify(result));
+      return;
+    }
+
+    // Connect Web3
+    if (pathname === '/web3/connect' && method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const params = JSON.parse(body);
+      const result = await integration.web3Service.connectWallet(params);
+      res.writeHead(200);
+      res.end(JSON.stringify(result));
+      return;
+    }
+
+    // Register DApp
+    if (pathname === '/web3/dapp' && method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const params = JSON.parse(body);
+      const result = await integration.web3Service.registerDApp(params);
+      res.writeHead(200);
+      res.end(JSON.stringify(result));
+      return;
+    }
+
+    // Create agent wallet
+    if (pathname === '/agentic/wallet' && method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const params = JSON.parse(body);
+      const result = await integration.agenticWalletService.createAgentWallet(params);
+      res.writeHead(200);
+      res.end(JSON.stringify(result));
+      return;
+    }
+
+    // Create agent session
+    if (pathname === '/agentic/session' && method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const params = JSON.parse(body);
+      const result = await integration.agenticWalletService.createAgentSession(params);
+      res.writeHead(200);
+      res.end(JSON.stringify(result));
+      return;
+    }
+
+    // Prediction
+    if (pathname === '/prediction' && method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const params = JSON.parse(body);
+      const result = await integration.predictionService.placePrediction(params);
       res.writeHead(200);
       res.end(JSON.stringify(result));
       return;
@@ -168,13 +346,11 @@ server.listen(PORT, HOST, () => {
   console.log('Server listening on http://' + HOST + ':' + PORT);
 });
 
-// Start initialization
 startServer().catch((err) => {
   console.error('Failed to start server:', err.message);
   process.exit(1);
 });
 
-// Graceful shutdown
 process.on('SIGTERM', () => {
   console.log('SIGTERM received, shutting down...');
   integration.stopServices();

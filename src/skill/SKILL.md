@@ -2,12 +2,14 @@
 name: binance-trading
 description: |
   End-to-end Binance trading integration for OpenClaw AI agents. Spot trading,
-  balance sync, feature toggles, backend-enforced trade limits, auto-stake,
-  auto-subscribe, earn rewards, coin conversion, audit logging, and dashboard.
-  Testnet/sandbox by default. Live real-money trading requires explicit user
-  approval. Withdrawal is permanently disabled.
+  futures (USDS-M & COIN-M), options, margin, portfolio margin, algo trading,
+  copy trading, staking, earn, crypto loan, VIP loan, Binance Pay, Web3,
+  agentic wallet, prediction trading, feature toggles, trade limits, balance
+  sync, audit logging, and dashboard. Testnet/sandbox by default. Live
+  real-money trading requires explicit user approval. Withdrawal is permanently
+  disabled.
 metadata:
-  version: "1.0.0"
+  version: "2.0.0"
   author: openclaw-agent
   openclaw:
     requires:
@@ -21,7 +23,7 @@ metadata:
 license: UNLICENSED
 ---
 
-# Binance Trading — OpenClaw Skill
+# Binance Trading — OpenClaw Skill (Professional Edition)
 
 Professional Binance trading integration that AI agents can use through OpenClaw.
 Built for testnet-first validation, with real-money live trading only after
@@ -34,10 +36,17 @@ explicit user approval and verified Binance API permissions.
    - `BINANCE_API_SECRET` — stored (ref: `BINANCE_API_SECRET`)
 2. **Binance API permissions verified** on Binance's website:
    - Spot trading enabled (required for bot trading)
+   - Futures (USDS-M / COIN-M) enabled (required for futures trading)
+   - Options enabled (required for options trading)
+   - Margin enabled (required for margin trading)
+   - Portfolio Margin enabled (required for portfolio margin trading)
    - Staking / Simple Earn enabled (required for auto-stake / auto-subscribe)
-   - KYC / identity verification level sufficient
-   - IP whitelisting (if enabled, add this Gateway's IP to Binance allowlist)
-3. **Testnet-first** — integration defaults to `https://testnet.binance.vision/api`
+   - Crypto Loan / VIP Loan enabled (required for loan features)
+   - Binance Pay enabled (required for payments)
+   - Web3 Connect enabled (required for Web3 integration)
+   - Agentic Wallet enabled (required for AI agent wallet)
+   - Prediction Trading enabled (required for prediction trading)
+3. **Testnet-first** — integration defaults to `https://testnet.binance.vision`
 
 ## Withdrawal
 
@@ -56,13 +65,33 @@ A feature is active only when both requested AND the backend can support it
 | Feature | Description | Requires Binance Permission |
 |---------|-------------|------------------------------|
 | botTrading | Spot buy/sell orders | SPOT |
-| autoStake | Automatic staking | STAKING |
-| autoSubscribe | Automatic savings subscription | EARN |
-| earnRewards | Claim earn rewards | EARN |
-| taskRewards | Task-based rewards | — |
+| spotTrading | Spot market access | SPOT |
+| futuresUsdsTrading | USDS-M Futures | FUTURES |
+| futuresCoinTrading | COIN-M Futures | FUTURES |
+| optionsTrading | Options trading | OPTIONS |
+| marginTrading | Margin trading | MARGIN |
+| portfolioMarginTrading | Portfolio Margin | PORTFOLIO_MARGIN |
+| portfolioMarginProTrading | Portfolio Margin Pro | PORTFOLIO_MARGIN |
+| algoTrading | Algo trading (TWAP/VWAP) | ALGO |
+| copyTrading | Copy elite traders | COPY_TRADING |
+| staking | Automatic staking | STAKING |
+| simpleEarn | Simple Earn subscription | EARN |
+| cryptoLoan | Crypto loans | CRYPTO_LOAN |
+| vipLoan | VIP loans | VIP_LOAN |
+| binancePay | Binance Pay payments | PAY |
+| web3Dapp | Web3 DApp integration | WEB3 |
+| binanceWeb3Connect | Web3 wallet connect | WEB3_CONNECT |
+| agenticWallet | Agentic AI wallet | AGENTIC_WALLET |
+| predictionTrading | Prediction trading | PREDICTION |
+| earnRewards | Earn rewards | EARN |
+| taskRewards | Task rewards | — |
 | realtimeBalanceSync | Balance polling (30s default) | SPOT (read) |
-| coinConversion | Convert between coins (BTC/USDT, USDT→BTC) | SPOT |
+| coinConversion | Convert between coins | SPOT |
 | realtimeDataVisuals | Charting/kline data | SPOT (read) |
+| agenticAiTrading | AI agent autonomous trading | AGENTIC_WALLET |
+| selfLearning | Self-learning capability | AGENTIC_WALLET |
+| autoDecisionMaking | Auto decision making | AGENTIC_WALLET |
+| profitablePriority | Profitable priority | AGENTIC_WALLET |
 
 ## Trade Limits (Backend-Enforced)
 
@@ -70,63 +99,76 @@ Limits are validated in code before every order. Not just UI — enforced server
 
 | Limit | Default | Purpose |
 |-------|---------|---------|
-| maxPositionSizeUsdt | 1,000 USDT | Max per single trade |
-| maxDailyLossUsdt | 500 USDT | Max daily loss |
-| maxOpenOrders | 10 | Max simultaneous open orders |
-| minOrderSizeUsdt | 10 USDT | Min per trade |
-| maxSlippagePercent | 1.0% | Max allowed slippage |
-| allowedPairs | BTC/USDT, ETH/USDT, BNB/USDT | Tradable pairs |
+| maxPositionSizeUsdt | 10,000 USDT | Max per single trade |
+| maxDailyLossUsdt | 5,000 USDT | Max daily loss |
+| maxOpenOrders | 50 | Max simultaneous open orders |
+| minOrderSizeUsdt | 5 USDT | Min per trade |
+| maxSlippagePercent | 2.0% | Max allowed slippage |
+| maxLeverage | 125x | Max leverage for futures |
+| maxMarginRatio | 0.5 | Max margin ratio |
+| allowedPairs | 65+ pairs | Tradable pairs (two-way) |
 
-## Markets
+## Conversion Pairs (Two-Way)
 
-Binance offers spot crypto pairs. Gold and forex are **not** available on Binance
-directly — they require separate data sources.
+All major coins trade in both directions:
 
-Default conversion pairs:
-- BTC/USDT, ETH/USDT, BNB/USDT, ADA/USDT, SOL/USDT, XRP/USDT
+**USDT pairs:** BTC, ETH, BNB, SOL, ADA, XRP, DOGE, TRX, TON, DOT, LINK, MATIC
 
-Coin conversion (BTC/USDT, USDT→BTC) uses spot market orders.
+**BTC pairs:** ETH, BNB, SOL, ADA, XRP, DOGE
+
+**BNB pairs:** ETH, SOL, ADA
+
+**USDC pairs:** BTC, ETH, BNB, SOL, ADA, XRP
+
+**EUR pairs:** BTC, ETH, BNB
+
+**USD1 pairs:** BTC, ETH, BNB
+
+**USD pairs:** BTC, ETH, BNB
+
+**Cross pairs:** SOL/ETH, POL/BNB
+
+**Stablecoin pairs:** USDC/USDT, USDT/USD, USDC/USD
+
+**Futures pairs:** BTC/USDT:USDT, ETH/USDT:USDT, BNB/USDT:USDT, SOL/USDT:USDT (USDS-M)
+                  BTC/USD:USD, ETH/USD:USD, BNB/USD:USD, SOL/USD:USD (COIN-M)
 
 ## CLI Commands
 
 The integration exposes a CLI at `node src/cli.js <command>`.
 
 ```
-status          Show full system status (mode, features, limits, balances)
-balances        Fetch realtime Binance balances
-limits          Show trade limits and current usage
-features        Show all feature toggle states
-audit           Show recent audit log entries
-toggle <name>   Enable/disable a feature (e.g. toggle botTrading on)
-set-limit <k> <v>  Update a trade limit (e.g. set-limit maxPositionSizeUsdt 500)
-order <args>    Place a spot order (see Order Placement below)
-cancel <symbol> <orderId>  Cancel an open order
-order-status <symbol> <orderId>  Get order status
-earn-perms      Check Binance earn/staking permissions
-init            Initialize and verify Binance connection
+Core:           status, balances, limits, features, toggle, set-limit, init, audit, dashboard, server
+Spot:           order, cancel, order-status, open-orders
+Futures:        futures-order, futures-perms
+Options:        options-order, options-perms
+Margin:         margin-order, margin-perms, borrow, repay-loan
+Portfolio Margin: pm-order
+Algo Trading:   algo-order, algo-cancel
+Copy Trading:   copy-trader, copy-stop
+Staking:        stake, unstake
+Simple Earn:    subscribe, redeem
+Crypto Loan:    borrow-crypto, repay-loan
+VIP Loan:       vip-loan, repay-vip-loan
+Binance Pay:    pay
+Web3:           connect-web3, register-dapp
+Agentic Wallet: create-agent-wallet, create-agent-session
+Prediction:     predict, resolve-pred
+Permissions:    all-perms, earn-perms, futures-perms, margin-perms, options-perms
 ```
-
-### Order Placement
-
-```
-node src/cli.js order --symbol BTC/USDT --side BUY --type MARKET --quantityUsdt 100
-node src/cli.js order --symbol BTC/USDT --side SELL --type LIMIT --quantity 0.001 --price 60000
-```
-
-Supported types: MARKET, LIMIT. Side: BUY, SELL.
 
 ## Skill Actions for AI Agents
 
 AI agents can invoke these operations through the OpenClaw skill:
 
 ### getStatus()
-Returns: mode, testnet, initialized, features (all states), tradeLimits, balances, withdrawal status, timestamp
+Returns: mode, testnet, initialized, features, tradeLimits, balances, withdrawal status, timestamp
 
 ### getBalances()
 Returns: timestamp, totalUsdt, balances array, assetCount
 
 ### getTradeLimits()
-Returns: all limit values, current daily loss, open orders count, remaining daily loss
+Returns: all limit values, current daily loss, open orders count
 
 ### getFeatures()
 Returns: all feature toggle states (requested + active)
@@ -139,35 +181,64 @@ Update a trade limit value. Returns new limits status.
 
 ### placeOrder({ symbol, side, type, quantityUsdt?, quantity?, price? })
 Place a spot order. Validated against trade limits before submission.
-Returns order record with id, symbol, side, type, status.
 
-### cancelOrder(symbol, orderId)
-Cancel an open order.
+### placeFuturesOrder({ symbol, side, type, quantity, price?, leverage?, marketType? })
+Place a futures order (USDS-M or COIN-M).
 
-### getOrderStatus(symbol, orderId)
-Get order status from Binance.
+### placeOptionsOrder({ symbol, side, type, quantity, price?, strikePrice?, expiry?, optionType? })
+Place an options order.
 
-### getOpenOrders(symbol)
-Get all open orders for a symbol.
+### placeMarginOrder({ symbol, side, type, quantity, price?, marginType?, marginRatio? })
+Place a margin order.
+
+### placePortfolioMarginOrder({ symbol, side, type, quantity, price?, marginType? })
+Place a portfolio margin order.
+
+### createAlgoOrder({ symbol, side, type, quantity, price?, algoType? })
+Create an algo trading order (TWAP, VWAP, ICEBERG).
+
+### copyTrader({ traderId, copyAmount, copyRatio?, maxCopyAmount?, stopLoss?, takeProfit? })
+Copy an elite trader's strategy.
+
+### stakeAsset({ asset, amount, productId?, lockPeriod?, apr? })
+Stake an asset for rewards.
+
+### subscribeProduct({ productId, asset, amount, productType?, duration?, apr? })
+Subscribe to Simple Earn product.
+
+### borrowCrypto({ borrowAsset, borrowAmount, collateralAsset, collateralAmount, loanTerm?, interestRate? })
+Borrow crypto via Crypto Loan.
+
+### borrowVipLoan({ borrowAsset, borrowAmount, collateralAsset, collateralAmount, loanTerm?, interestRate?, vipLevel? })
+Borrow via VIP Loan.
+
+### createPayment({ payerId, payeeId, amount, currency, memo?, paymentType? })
+Send Binance Pay payment.
+
+### connectWallet({ walletAddress, chainId, network? })
+Connect Web3 wallet.
+
+### registerDApp({ name, url, description?, category? })
+Register Web3 DApp.
+
+### createAgentWallet({ agentId, network?, permissions? })
+Create agentic wallet for AI agent.
+
+### createAgentSession({ agentId, walletId, capabilities?, maxTradeAmount? })
+Create agent session for autonomous trading.
+
+### placePrediction({ symbol, direction, amount, duration?, entryPrice? })
+Place prediction trading bet.
 
 ### getAuditLog(limit)
 Return recent audit log entries.
 
-### checkEarnPermissions()
-Check if Binance API key has staking/earn permissions.
-
-### enableAutoStake({ asset, amount, productId })
-Enable auto-stake for an asset (requires staking permission + feature active).
-
-### enableAutoSubscribe({ productId, amount })
-Enable auto-subscribe (requires earn permission + feature active).
-
-### claimRewards(productId)
-Claim earn rewards (credited to spot balance, not withdrawn).
+### checkAllPermissions()
+Check permissions for all market services.
 
 ## Initialization Flow
 
-1. `init` — connect to Binance Testnet, verify account permissions
+1. `init` — connect to Binance, verify account permissions
 2. Features are set active based on verified Binance permissions
 3. Start background services (balance sync)
 4. User enables features via `setFeature` or CLI toggles
@@ -176,21 +247,22 @@ Claim earn rewards (credited to spot balance, not withdrawn).
 ## Audit Trail
 
 Every action is logged to `./logs/audit.log`:
-- Order placed/rejected/failed
+- Order placed/rejected/failed (all markets)
 - Feature toggle changes
 - Trade limit updates
-- Earn operations
+- Earn/stake/loan operations
+- Web3/Pay/Agentic operations
 - Errors and rejections
 
 Read with: `node src/cli.js audit`
 
 ## Testnet Base URL
 
-`https://testnet.binance.vision/api`
+`https://testnet.binance.vision`
 
 ## Live Mode Warning
 
-Live mode (`BINANCE_MODE=live`) connects to `https://api.binance.com/api`.
+Live mode (`BINANCE_MODE=live`) connects to `https://api.binance.com`.
 Real money is at risk. Enable only after:
 1. Testnet validation is complete
 2. Binance API permissions are verified
