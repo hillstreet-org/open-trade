@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Binance Trading — Control Dashboard</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; margin: 0; background: #0a0a0f; color: #e8e8f0; }
+  header { background: #111; padding: 1rem 2rem; border-bottom: 1px solid #222; display: flex; justify-content: space-between; align-items: center; }
+  .mode-badge { background: #ff4d4d; color: #fff; padding: 0.25rem 0.75rem; border-radius: 1rem; font-size: 0.85rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
+  .mode-badge.testnet { background: #2ecc71; }
+  .container { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; padding: 1.5rem; max-width: 1400px; margin: 0 auto; }
+  .card { background: #14141e; border: 1px solid #222; border-radius: 0.75rem; padding: 1.5rem; }
+  .card h2 { margin: 0 0 1rem; font-size: 1rem; text-transform: uppercase; letter-spacing: 0.08em; color: #888; }
+  .toggle-group { display: flex; flex-direction: column; gap: 0.75rem; }
+  .toggle { display: flex; justify-content: space-between; align-items: center; padding: 0.75rem; background: #0f0f16; border: 1px solid #222; border-radius: 0.5rem; }
+  .toggle label { font-size: 0.9rem; display: flex; align-items: center; gap: 0.5rem; cursor: pointer; }
+  .toggle input[type="checkbox"] { width: 1.1rem; height: 1.1rem; accent-color: #2ecc71; }
+  .toggle .status { font-size: 0.8rem; font-weight: 600; }
+  .toggle .status.active { color: #2ecc71; }
+  .toggle .status.inactive { color: #888; }
+  .toggle .status.requested { color: #f1c40f; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; }
+  .stat { background: #0f0f16; border: 1px solid #222; border-radius: 0.5rem; padding: 1rem; }
+  .stat .label { font-size: 0.75rem; color: #888; text-transform: uppercase; }
+  .stat .value { font-size: 1.5rem; font-weight: 700; margin-top: 0.25rem; font-variant-numeric: tabular-nums; }
+  .stat .value.warn { color: #f1c40f; }
+  .stat .value.danger { color: #e74c3c; }
+  .stat .value.ok { color: #2ecc71; }
+  .limits-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+  .limits-table th { text-align: left; color: #888; padding: 0.75rem; border-bottom: 1px solid #222; }
+  .limits-table td { padding: 0.75rem; border-bottom: 1px solid #222; }
+  .withdrawal-badge { background: #e74c3c; color: #fff; padding: 0.25rem 0.75rem; border-radius: 1rem; font-size: 0.75rem; font-weight: 700; margin-top: 1rem; display: inline-block; }
+  .audit-log { background: #0a0a0f; border: 1px solid #222; border-radius: 0.5rem; padding: 1rem; max-height: 300px; overflow-y: auto; font-family: monospace; font-size: 0.75rem; }
+  .audit-entry { padding: 0.5rem; border-bottom: 1px solid #1a1a22; }
+  .audit-entry:last-child { border-bottom: none; }
+  .audit-event { color: #3498db; font-weight: 600; }
+  .refresh-btn { background: #2ecc71; border: none; color: #fff; padding: 0.6rem 1.2rem; border-radius: 0.5rem; font-weight: 600; cursor: pointer; }
+  .refresh-btn:hover { background: #27ae60; }
+  .muted { color: #666; font-size: 0.8rem; }
+</style>
+</head>
+<body>
+<header>
+  <div style="display:flex;align-items:start;gap:1rem;">
+    <h1 style="margin:0;font-size:1.1rem;">Binance Trading</h1>
+    <span id="modeBadge" class="mode-badge">testnet</span>
+  </div>
+  <button class="refresh-btn" onclick="refresh()">Refresh</button>
+</header>
+
+<div class="container">
+  <div class="card" style="grid-column: 1 / -1;">
+    <h2>System Status</h2>
+    <div id="systemStatus" class="muted">Loading...</div>
+    <div class="withdrawal-badge">WITHDRAWAL: DISABLED</div>
+  </div>
+
+  <div class="card">
+    <h2>Feature Toggles</h2>
+    <div class="toggle-group" id="featureToggles">
+      <div class="muted">Loading features...</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Trade Limits (Backend-Enforced)</h2>
+    <table class="limits-table">
+      <thead>
+        <tr>
+          <th>Limit</th>
+          <th>Value</th>
+          <th>Current Usage</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody id="limitsTable">
+        <tr><td colspan="4" class="muted">Loading limits...</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>Balances</h2>
+    <div class="grid-3" id="balancesGrid">
+      <div class="stat"><div class="label">Total USDT</div><div class="value" id="totalUsdt">--</div></div>
+      <div class="stat"><div class="label">Last Sync</div><div class="value" id="lastSync">--</div></div>
+      <div class="stat"><div class="label">Assets</div><div class="value" id="assetCount">--</div></div>
+    </div>
+    <div id="balanceDetail" class="muted" style="margin-top:1rem;"></div>
+  </div>
+
+  <div class="card" style="grid-column: 1 / -1;">
+    <h2>Audit Log</h2>
+    <div class="audit-log" id="auditLog">
+      <div class="audit-entry muted">Loading audit log...</div>
+    </div>
+  </div>
+</div>
+
+<script>
+let apiBase = '/api'; // Adjust based on deployment
+
+async function fetchJson(path) {
+  const res = await fetch(path);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+async function refresh() {
+  try {
+    // Status
+    const status = await fetchJson(`${apiBase}/status`);
+    document.getElementById('modeBadge').textContent = status.testnet ? 'testnet' : 'LIVE';
+    document.getElementById('modeBadge').className = 'mode-badge ' + (status.testnet ? 'testnet' : '');
+    document.getElementById('systemStatus').innerHTML = `
+      <strong>Mode:</strong> ${status.mode} | <strong>Testnet:</strong> ${status.testnet} | <strong>Initialized:</strong> ${status.initialized}<br>
+      <strong>Withdrawal:</strong> ${status.withdrawal.enabled ? 'ENABLED' : 'DISABLED'} (${status.withdrawal.reason})
+    `;
+
+    // Features
+    const features = status.features;
+    const toggleContainer = document.getElementById('featureToggles');
+    toggleContainer.innerHTML = '';
+    for (const [name, state] of Object.entries(features)) {
+      const div = document.createElement('div');
+      div.className = 'toggle';
+      const activeClass = state.active ? 'active' : state.requested ? 'requested' : 'inactive';
+      div.innerHTML = `
+        <label>
+          <input type="checkbox" ${state.requested ? 'checked' : ''} onchange="toggleFeature('${name}', this.checked)">
+          ${name}
+        </label>
+        <span class="status ${activeClass}">
+          ${state.active ? 'ACTIVE' : state.requested ? 'REQUESTED' : 'INACTIVE'}
+        </span>
+      `;
+      toggleContainer.appendChild(div);
+    }
+
+    // Limits
+    const limits = status.tradeLimits;
+    const limitsTable = document.getElementById('limitsTable');
+    limitsTable.innerHTML = `
+      <tr><td>Max Position Size</td><td>$${limits.maxPositionSizeUsdt} USDT</td><td>--</td><td class="value ok">OK</td></tr>
+      <tr><td>Max Daily Loss</td><td>$${limits.maxDailyLossUsdt} USDT</td><td>$${limits.currentDailyLossUsdt} USDT</td><td class="${limits.currentDailyLossUsdt >= limits.maxDailyLossUsdt ? 'value danger' : 'value ok'}">${limits.remainingDailyLossUsdt} remaining</td></tr>
+      <tr><td>Max Open Orders</td><td>${limits.maxOpenOrders}</td><td>${limits.openOrdersCount}</td><td class="value ok">${limits.openOrderSlots} slots</td></tr>
+      <tr><td>Min Order Size</td><td>$${limits.minOrderSizeUsdt} USDT</td><td>--</td><td class="value ok">OK</td></tr>
+      <tr><td>Allowed Pairs</td><td colspan="3">${limits.allowedPairs.join(', ')}</td></tr>
+    `;
+
+    // Balances
+    if (status.balances) {
+      document.getElementById('totalUsdt').textContent = `$${status.balances.totalUsdt.toFixed(2)}`;
+      document.getElementById('lastSync').textContent = new Date(status.balances.timestamp).toLocaleTimeString();
+      document.getElementById('assetCount').textContent = status.balances.assetCount;
+      document.getElementById('balanceDetail').textContent = 'Source: Binance API (realtime sync)';
+    }
+
+    // Audit log
+    const audit = await fetchJson(`${apiBase}/audit?limit=20`);
+    const auditLog = document.getElementById('auditLog');
+    auditLog.innerHTML = audit.map(e => `
+      <div class="audit-entry">
+        <span class="audit-event">${e.event}</span>
+        <span class="muted">— ${new Date(e.timestamp).toLocaleTimeString()}</span>
+        ${e.details ? '<br><span class="muted">' + JSON.stringify(e.details).slice(0, 120) + '</span>' : ''}
+      </div>
+    `).join('') || '<div class="audit-entry muted">No audit entries.</div>';
+
+  } catch (err) {
+    console.error('Refresh error:', err);
+    document.getElementById('systemStatus').textContent = 'Error loading status: ' + err.message;
+  }
+}
+
+async function toggleFeature(name, requested) {
+  try {
+    await fetch(`${apiBase}/features/${name}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requested }),
+    });
+    refresh();
+  } catch (err) {
+    alert('Failed to toggle feature: ' + err.message);
+  }
+}
+
+refresh();
+setInterval(refresh, 30000);
+</script>
+</body>
+</html>
