@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Binance Trading Integration</title>
+    <style>
+        body { font-family: system-ui, sans-serif; margin: 0; padding: 2rem; background: #0f172a; color: #f8fafc; }
+        .container { max-width: 1200px; margin: 0 auto; }
+        .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 2rem; }
+        .card { background: #1e293b; padding: 1.5rem; border-radius: 0.75rem; margin-bottom: 1.5rem; border: 1px solid #334155; }
+        .card h2 { margin-top: 0; color: #38bdf8; font-size: 1.125rem; text-transform: uppercase; letter-spacing: 0.05em; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 1rem; }
+        .stat { background: #0f172a; padding: 1rem; border-radius: 0.5rem; border: 1px solid #334155; }
+        .stat-value { font-size: 1.875rem; font-weight: 700; color: #22d3ee; }
+        .stat-label { font-size: 0.875rem; color: #94a3b8; text-transform: uppercase; }
+        .badge { display: inline-block; padding: 0.25rem 0.5rem; border-radius: 0.25rem; font-size: 0.75rem; font-weight: 600; }
+        .badge-active { background: #10b981; color: white; }
+        .badge-inactive { background: #ef4444; color: white; }
+        .btn { background: #3b82f6; color: white; border: none; padding: 0.5rem 1rem; border-radius: 0.5rem; cursor: pointer; font-weight: 600; }
+        .btn:hover { background: #2563eb; }
+        .btn-danger { background: #ef4444; }
+        .btn-danger:hover { background: #dc2626; }
+        .table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
+        .table th, .table td { padding: 0.75rem; text-align: left; border-bottom: 1px solid #334155; }
+        .table th { background: #1e293b; color: #94a3b8; font-size: 0.75rem; text-transform: uppercase; }
+        .json-pre { background: #0f172a; padding: 1rem; border-radius: 0.5rem; border: 1px solid #334155; overflow-x: auto; font-size: 0.875rem; font-family: monospace; }
+        .muted { color: #94a3b8; }
+        .success { color: #22d3ee; }
+        .warning { color: #f59e0b; }
+        .error { color: #ef4444; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header class="header">
+            <div><h1 style="margin:0; font-size:1.5rem;">&#9881; Binance Trading</h1><div class="muted">Professional Trading Integration</div></div>
+            <div><span class="badge badge-active">LIVE</span></div>
+        </header>
+
+        <div class="grid">
+            <div class="card">
+                <h2>System Status</h2>
+                <div id="system-status" class="muted">Loading...</div>
+            </div>
+            <div class="card stat">
+                <div class="stat-label">Mode</div><div class="stat-value" id="mode">--</div>
+            </div>
+            <div class="card stat">
+                <div class="stat-label">Total USDT</div><div class="stat-value" id="total-usdt">--</div>
+            </div>
+            <div class="card stat">
+                <div class="stat-label">Assets</div><div class="stat-value" id="asset-count">--</div>
+            </div>
+            <div class="card stat">
+                <div class="stat-label">Withdrawal</div><div class="stat-value badge badge-inactive">DISABLED</div>
+            </div>
+        </div>
+
+        <div class="card">
+            <h2>Feature Toggles</h2>
+            <div id="features" class="muted">Loading...</div>
+        </div>
+
+        <div class="card">
+            <h2>Trade Limits</h2>
+            <div id="limits" class="muted">Loading...</div>
+        </div>
+
+        <div class="card">
+            <h2>Recent Audit Log</h2>
+            <div id="audit" class="muted">Loading...</div>
+        </div>
+    </div>
+
+    <script>
+        async function fetchData(endpoint) {
+            const res = await fetch(endpoint);
+            return res.json();
+        }
+
+        async function loadStatus() {
+            try {
+                const status = await fetchData('/status');
+                document.getElementById('system-status').textContent = status.initialized ? 'Initialized' : 'Not initialized';
+                document.getElementById('mode').textContent = status.mode;
+                document.getElementById('mode').className = status.testnet ? 'warning' : 'success';
+                if (status.balances) {
+                    document.getElementById('total-usdt').textContent = '$' + status.balances.totalUsdt.toFixed(2);
+                    document.getElementById('asset-count').textContent = status.balances.assetCount;
+                }
+                const features = status.features;
+                const featureHtml = Object.entries(features).map(([name, state]) =>
+                    `<div style="display:flex;justify-content:space-between;padding:0.5rem 0;border-bottom:1px solid #334155;">
+                        <span>${name}</span>
+                        <span class="badge ${state.active ? 'badge-active' : 'badge-inactive'}">${state.active ? 'ACTIVE' : 'INACTIVE'}</span>
+                    </div>`
+                ).join('');
+                document.getElementById('features').innerHTML = featureHtml;
+                const limits = status.tradeLimits;
+                document.getElementById('limits').innerHTML =
+                    `<div style="padding:0.5rem 0;border-bottom:1px solid #334155;"><span>Max Position Size:</span> <span style="float:right;">$${limits.maxPositionSizeUsdt} USDT</span></div>
+                     <div style="padding:0.5rem 0;border-bottom:1px solid #334155;"><span>Max Daily Loss:</span> <span style="float:right;">$${limits.maxDailyLossUsdt} USDT</span></div>
+                     <div style="padding:0.5rem 0;"><span>Max Open Orders:</span> <span style="float:right;">${limits.maxOpenOrders}</span></div>`;
+                const entries = status.audit || [];
+                const auditHtml = entries.slice(0, 10).map(e =>
+                    `<div style="padding:0.5rem 0;border-bottom:1px solid #334155;"><span style="color:#64748b;font-size:0.875rem;">${new Date(e.timestamp).toLocaleTimeString()}</span> <span class="success">${e.event}</span></div>`
+                ).join('') || '<span class="muted">No audit entries</span>';
+                document.getElementById('audit').innerHTML = auditHtml;
+            } catch (err) {
+                console.error(err);
+                document.getElementById('system-status').textContent = 'Error: ' + err.message;
+                document.getElementById('system-status').className = 'error';
+            }
+        }
+
+        loadStatus();
+        setInterval(loadStatus, 30000);
+    </script>
+</body>
+</html>
