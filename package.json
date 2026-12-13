@@ -1,17 +1,21 @@
 {
   "name": "binance-trading-integration",
-  "version": "0.1.0",
-  "description": "Binance trading integration scaffold — testnet/sandbox first, no withdrawal",
+  "version": "1.0.0",
+  "description": "End-to-end Binance trading integration — live spot trading, feature toggles, trade limits, balance sync, auto-stake/auto-subscribe/earn, coin conversion, audit logging, dashboard UI",
   "private": true,
   "main": "src/core/index.js",
   "scripts": {
-    "start": "node src/cli.js",
-    "status": "node -e \"require('./src/core/index.js').then(m => console.log('OK'))\"",
+    "start": "node src/server.js",
+    "cli": "node src/cli.js",
     "init": "node src/cli.js init",
+    "status": "node src/cli.js status",
     "balances": "node src/cli.js balances",
     "limits": "node src/cli.js limits",
     "features": "node src/cli.js features",
-    "audit": "node src/cli.js audit"
+    "audit": "node src/cli.js audit",
+    "test": "node -e \"for (const f of ['src/config/config.js','src/core/feature-toggle.js','src/core/trade-limits.js','src/api/binance-client.js','src/core/index.js','src/services/balance-sync.js','src/services/order-service.js','src/services/earn-service.js','src/audit/audit-logger.js','src/cli.js','scripts/skill-command.js','src/server.js']) { require('child_process').execSync('node --check ' + f); } console.log('All source files pass syntax check');\"",
+    "deploy": "echo 'Deploy to https://app.hoopstreet.space/ with BINANCE_API_KEY and BINANCE_API_SECRET env vars'",
+    "lint": "for f in src/**/*.js scripts/*.js; do node --check \"$f\" || { echo 'SYNTAX ERROR in $f'; exit 1; }; done; echo 'All source files pass syntax check'"
   },
   "bin": {
     "binance-trade": "src/cli.js"
@@ -22,12 +26,20 @@
   "keywords": [
     "binance",
     "trading",
-    "testnet",
+    "spot",
     "crypto",
-    "audit"
+    "audit",
+    "feature-toggles",
+    "trade-limits",
+    "realtime-balance",
+    "auto-stake",
+    "auto-subscribe",
+    "earn-rewards",
+    "coin-conversion",
+    "dashboard"
   ],
   "license": "UNLICENSED",
-  "author": "",
+  "author": "OpenClaw Agent",
   "type": "commonjs",
   "dependencies": {
     "@binance/convert": "^6.0.13",
