@@ -12,6 +12,14 @@ const BinanceTradingIntegration = require('./core/index');
 const PORT = process.env.PORT || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
 
+// Trusted IP whitelist — only these IPs may access the API.
+// Populate TRUSTED_IPS env var as comma-separated list for deployment.
+// Defaults to the 5 approved IPs below.
+const TRUSTED_IPS = (process.env.TRUSTED_IPS || '49.145.169.147,100.105.31.85,100.104.74.114,67.213.112.7,208.77.246.134')
+  .split(',')
+  .map(ip => ip.trim())
+  .filter(Boolean);
+
 let integration = null;
 
 async function startServer() {
@@ -46,6 +54,18 @@ const server = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, DELETE');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+  // IP whitelist enforcement
+  const forwarded = req.headers['x-forwarded-for'];
+  const realIp = req.headers['x-real-ip'];
+  const socketIp = req.socket && req.socket.remoteAddress ? req.socket.remoteAddress.replace(/^::ffff:/, '') : null;
+  const clientIp = (forwarded ? forwarded.split(',')[0].trim() : null) || realIp || socketIp || '';
+
+  if (clientIp && !TRUSTED_IPS.includes(clientIp)) {
+    res.writeHead(403, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Forbidden: IP not whitelisted', code: 'IP_NOT_WHITELISTED', ip: clientIp }));
+    return;
+  }
 
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
