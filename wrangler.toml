@@ -1,6 +1,11 @@
 name = "open-trade-app"
-main = "src/worker.js"
 compatibility_date = "2024-01-01"
 
-[[observability.enabled]]
-logs = true
+# The dashboard is a static site (public/index.html). There is no Worker
+# script in this repo, so serve the assets directly instead of pointing
+# `main` at a non-existent src/worker.js.
+[assets]
+directory = "./public"
+
+[observability]
+enabled = true

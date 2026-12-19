@@ -13,9 +13,12 @@ const config = {
   binance: {
     apiKeyRef: '${secret:BINANCE_API_KEY}',
     apiSecretRef: '${secret:BINANCE_API_SECRET}',
-    // Base URLs for all Binance markets
-    baseUrl: 'https://api.binance.com',
+    // Base URLs for all Binance markets.
+    // `baseUrl` is derived from `mode` at the bottom of this file so that
+    // testnet mode can never silently point at the production endpoint.
+    baseUrl: 'https://testnet.binance.vision',
     testnetBaseUrl: 'https://testnet.binance.vision',
+    liveBaseUrl: 'https://api.binance.com',
     // Market-specific base URLs
     markets: {
       spot: 'https://api.binance.com',
@@ -293,5 +296,11 @@ const config = {
   // Supported AI agent frameworks
   agentFrameworks: ['OpenClaw', 'LangChain', 'CrewAI', 'Binance Agent OS', 'MCP Server'],
 };
+
+// Derive the active REST base URL from the mode. Defaults to testnet, so a
+// missing/typo'd BINANCE_MODE can never route orders to production.
+config.binance.baseUrl = config.mode === 'live'
+  ? config.binance.liveBaseUrl
+  : config.binance.testnetBaseUrl;
 
 module.exports = config;

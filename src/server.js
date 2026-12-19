@@ -21,7 +21,9 @@ async function startServer() {
   }
 
   integration = new BinanceTradingIntegration({
-    mode: process.env.BINANCE_MODE || 'live',
+    // Default to testnet. Live mode must be opted into explicitly via
+    // BINANCE_MODE=live; never default to real-money trading.
+    mode: process.env.BINANCE_MODE || 'testnet',
     apiKey: process.env.BINANCE_API_KEY,
     apiSecret: process.env.BINANCE_API_SECRET,
   });
