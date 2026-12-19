@@ -100,7 +100,7 @@
 </div>
 
 <script>
-let apiBase = '/api'; // Adjust based on deployment
+let apiBase = ''; // Server endpoints are served at the root path (/status, /balances, ...)
 
 async function fetchJson(path) {
   const res = await fetch(path);

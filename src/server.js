@@ -34,7 +34,11 @@ async function startServer() {
   console.log('Binance Trading Integration server started');
   console.log('Mode:', integration.mode);
   console.log('Testnet:', integration.binance.isTestnet());
-  console.log('Listening on', HOST + ':' + PORT);
+
+  // Only start accepting connections after initialization is complete.
+  server.listen(PORT, HOST, () => {
+    console.log('Server listening on http://' + HOST + ':' + PORT);
+  });
 }
 
 const server = http.createServer(async (req, res) => {
@@ -54,6 +58,13 @@ const server = http.createServer(async (req, res) => {
   const method = req.method;
 
   try {
+    // Guard: refuse requests until initialization completes
+    if (!integration) {
+      res.writeHead(503, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Service initializing', code: 'INITIALIZING' }));
+      return;
+    }
+
     // Health check
     if (pathname === '/health' && method === 'GET') {
       res.writeHead(200);
@@ -342,10 +353,6 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(500);
     res.end(JSON.stringify({ error: err.message }));
   }
-});
-
-server.listen(PORT, HOST, () => {
-  console.log('Server listening on http://' + HOST + ':' + PORT);
 });
 
 startServer().catch((err) => {
