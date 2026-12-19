@@ -35,7 +35,7 @@
     <div class="container">
         <header class="header">
             <div><h1 style="margin:0; font-size:1.5rem;">&#9881; Binance Trading</h1><div class="muted">Professional Trading Integration</div></div>
-            <div><span class="badge badge-active">LIVE</span></div>
+            <div><span class="badge" id="mode-badge">--</span></div>
         </header>
 
         <div class="grid">
@@ -74,8 +74,13 @@
     </div>
 
     <script>
+        // Configurable API base. Defaults to same-origin (''); set window.API_BASE
+        // before this script runs if the dashboard is served from a different
+        // origin than the Binance Trading API server.
+        const API_BASE = (typeof window !== 'undefined' && window.API_BASE) || '';
+
         async function fetchData(endpoint) {
-            const res = await fetch(endpoint);
+            const res = await fetch(API_BASE + endpoint);
             return res.json();
         }
 
@@ -85,6 +90,9 @@
                 document.getElementById('system-status').textContent = status.initialized ? 'Initialized' : 'Not initialized';
                 document.getElementById('mode').textContent = status.mode;
                 document.getElementById('mode').className = status.testnet ? 'warning' : 'success';
+                const badge = document.getElementById('mode-badge');
+                badge.textContent = status.testnet ? 'TESTNET' : 'LIVE';
+                badge.className = 'badge ' + (status.testnet ? 'badge-active' : 'badge-inactive');
                 if (status.balances) {
                     document.getElementById('total-usdt').textContent = '$' + status.balances.totalUsdt.toFixed(2);
                     document.getElementById('asset-count').textContent = status.balances.assetCount;

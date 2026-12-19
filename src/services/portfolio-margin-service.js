@@ -29,9 +29,9 @@ class PortfolioMarginService {
   }
 
   async placePortfolioMarginOrder(params) {
-    const ftState = this.featureToggle.getState('portfolioMarginTrading') || 
-                   this.featureToggle.getState('portfolioMarginProTrading');
-    if (!ftState || !ftState.active) {
+    const pmState = this.featureToggle.getState('portfolioMarginTrading');
+    const pmProState = this.featureToggle.getState('portfolioMarginProTrading');
+    if (!pmState.active && !pmProState.active) {
       const err = new Error('Portfolio Margin trading feature is not active.');
       await this.audit.log('portfolio_margin_order_rejected', { reason: 'feature_not_active', params });
       throw err;

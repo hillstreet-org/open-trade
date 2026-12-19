@@ -65,6 +65,13 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    // Serve the dashboard HTML at the root path (single-origin deploy).
+    if (pathname === '/' && method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.end(require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'index.html'), 'utf8'));
+      return;
+    }
+
     // Health check
     if (pathname === '/health' && method === 'GET') {
       res.writeHead(200);
