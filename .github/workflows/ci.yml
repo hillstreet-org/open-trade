@@ -88,15 +88,27 @@ jobs:
             if (!r1.allowed) throw new Error('Test 1 failed: ' + r1.reason);
             console.log('Test 1 passed: Order within limits allowed');
 
-            // Test 2: Order exceeding max position should fail
-            const r2 = limits.validateTrade({ symbol: 'BTC/USDT', side: 'BUY', quantityUsdt: 5000, orderType: 'MARKET' });
+            // Test 2: Order exceeding max position should fail (boundary derived from config)
+            const maxSize = limits.limits.maxPositionSizeUsdt;
+            const r2 = limits.validateTrade({ symbol: 'BTC/USDT', side: 'BUY', quantityUsdt: maxSize + 1, orderType: 'MARKET' });
             if (r2.allowed) throw new Error('Test 2 failed: Should reject oversized order');
-            console.log('Test 2 passed: Oversized order rejected');
+            console.log('Test 2 passed: Oversized order rejected (max=' + maxSize + ')');
 
-            // Test 3: Order below min size should fail
-            const r3 = limits.validateTrade({ symbol: 'BTC/USDT', side: 'BUY', quantityUsdt: 5, orderType: 'MARKET' });
+            // Test 2b: Order exactly at max should be allowed
+            const r2b = limits.validateTrade({ symbol: 'BTC/USDT', side: 'BUY', quantityUsdt: maxSize, orderType: 'MARKET' });
+            if (!r2b.allowed) throw new Error('Test 2b failed: Order at max should be allowed: ' + r2b.reason);
+            console.log('Test 2b passed: Order at max allowed');
+
+            // Test 3: Order below min size should fail (boundary derived from config)
+            const minSize = limits.limits.minOrderSizeUsdt;
+            const r3 = limits.validateTrade({ symbol: 'BTC/USDT', side: 'BUY', quantityUsdt: minSize - 1, orderType: 'MARKET' });
             if (r3.allowed) throw new Error('Test 3 failed: Should reject undersized order');
-            console.log('Test 3 passed: Undersized order rejected');
+            console.log('Test 3 passed: Undersized order rejected (min=' + minSize + ')');
+
+            // Test 3b: Order exactly at min should be allowed
+            const r3b = limits.validateTrade({ symbol: 'BTC/USDT', side: 'BUY', quantityUsdt: minSize, orderType: 'MARKET' });
+            if (!r3b.allowed) throw new Error('Test 3b failed: Order at min should be allowed: ' + r3b.reason);
+            console.log('Test 3b passed: Order at min allowed');
 
             // Test 4: Disallowed pair should fail
             const r4 = limits.validateTrade({ symbol: 'INVALID/PAIR', side: 'BUY', quantityUsdt: 100, orderType: 'MARKET' });
