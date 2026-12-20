@@ -1,253 +1,416 @@
-name: CI/CD Pipeline
+name: CI
+
+# Runs on every commit to a long-lived branch and on every pull request.
+# Gate: lint, tests, security scans, build. Nothing deploys from here.
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
+  # No `branches:` filter on pull_request, deliberately.
+  #
+  # With `branches: [main, develop]` a pull request whose base is another
+  # feature branch - a stacked PR - triggered no CI at all. PR #97 (base
+  # fix/composio-v3-paper-mode-login) is the concrete case: its only check
+  # runs were CodeRabbit and the auto-merge guard, so the 7 failing tests it
+  # exists to fix were never executed, and the "CI OK" gate it needs could
+  # never be produced. A stacked PR is exactly where a fix is least reviewed,
+  # so it is the last place to skip the gate.
+  #
+  # The gate itself is unchanged: every job below still runs, and `ci-ok`
+  # still fails unless all of them succeed. Only the set of PRs it applies to
+  # is widened.
   pull_request:
-    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.11"
+  NODE_VERSION: "20"
 
 jobs:
-  lint-and-validate:
-    name: Lint & Validate
+  # ---------------------------------------------------------------------------
+  # Python: lint + tests
+  # ---------------------------------------------------------------------------
+  python:
+    name: Python lint & tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/setup-python@v7
         with:
-          node-version: '20'
-          cache: 'npm'
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
 
-      - name: Install dependencies
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e packages/market_data -e packages/simulation -e apps/api -e agents
+          pip install pytest pytest-asyncio httpx ruff pyotp
+
+      - name: Lint (ruff)
+        run: ruff check apps packages database scripts agents .github/scripts
+
+      - name: Tests
+        run: |
+          mkdir -p reports
+          # The QA and API conftests set different database and auth settings at import time.
+          status=0
+          pytest packages apps/api/tests agents -q --junitxml=reports/pytest-unit.xml || status=1
+          pytest tests -q --junitxml=reports/pytest-qa.xml || status=1
+          exit "$status"
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-report
+          path: reports/pytest-*.xml
+          if-no-files-found: ignore
+
+  # ---------------------------------------------------------------------------
+  # Workflow YAML: syntax and expression checks
+  # ---------------------------------------------------------------------------
+  # release.yml and rollback.yml reached main with a job that could never
+  # succeed, and nothing caught it because no job validated the workflow files
+  # themselves. actionlint parses every workflow, resolves `needs` graphs and
+  # checks ${{ }} expressions against the real context.
+  workflows:
+    name: Workflow lint (actionlint)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download actionlint
+        run: |
+          bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+          ./actionlint -version
+
+      - name: Lint workflows
+        run: ./actionlint -color -shellcheck= .github/workflows/*.yml
+
+  # ---------------------------------------------------------------------------
+  # Python: static analysis + dependency audit
+  # ---------------------------------------------------------------------------
+  python-security:
+    name: Python security scans
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install scanners
+        run: |
+          python -m pip install --upgrade pip
+          pip install bandit pip-audit
+
+      - name: bandit (SAST)
+        run: bandit -r apps/api/app packages -ll -x '*/tests/*' -f txt
+
+      - name: pip-audit (dependency vulnerabilities)
+        # Non-blocking on first adoption: report, do not fail the build, until
+        # the baseline is clean. Flip to blocking by removing `|| true`.
+        run: |
+          pip install -e packages/market_data -e packages/simulation -e apps/api
+          pip-audit --desc || true
+
+  # ---------------------------------------------------------------------------
+  # Frontend: lint, typecheck, build
+  # ---------------------------------------------------------------------------
+  web:
+    name: Web lint, typecheck & build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Install
         run: npm ci
 
-      - name: Syntax check all source files
-        run: |
-          for f in src/**/*.js scripts/*.js; do
-            node --check "$f" || { echo "SYNTAX ERROR in $f"; exit 1; }
-          done
-          echo "All source files pass syntax check"
+      - name: Lint
+        run: npm run lint --if-present
 
-      - name: Validate configuration
-        run: |
-          node -e "
-            const config = require('./src/config/config');
-            console.log('Config loaded successfully');
-            console.log('Mode:', config.mode);
-            console.log('Testnet URL:', config.binance.baseUrl);
-            console.log('Allowed pairs:', config.tradeLimits.allowedPairs.length);
-            console.log('Conversion pairs:', config.conversionPairs.length);
-            console.log('Features:', Object.keys(config.features).length);
-            console.log('Withdrawal enabled:', config.withdrawal.enabled);
-            if (config.withdrawal.enabled) {
-              throw new Error('Withdrawal must be disabled');
-            }
-            console.log('Configuration validated');
-          "
+      - name: Typecheck
+        run: npx tsc --noEmit
 
-      - name: Validate Binance client connection (dry run)
-        run: |
-          node -e "
-            const BinanceClient = require('./src/api/binance-client');
-            const client = new BinanceClient({
-              apiKey: process.env.BINANCE_API_KEY || 'test',
-              apiSecret: process.env.BINANCE_API_SECRET || 'test',
-              baseUrl: 'https://testnet.binance.vision'
-            });
-            console.log('Binance client instantiated successfully');
-            console.log('Is testnet:', client.isTestnet());
-          "
+      - name: Build
+        run: npm run build
         env:
-          BINANCE_API_KEY: ${{ secrets.BINANCE_API_KEY }}
-          BINANCE_API_SECRET: ${{ secrets.BINANCE_API_SECRET }}
+          # The app reads NEXT_PUBLIC_API_URL (apps/web/lib/api.ts:
+          # `process.env.NEXT_PUBLIC_API_URL`), and apps/web/Dockerfile passes
+          # that same name. This step used to set NEXT_PUBLIC_API_BASE_URL,
+          # which nothing in the app reads, so the CI build always fell back to
+          # the hardcoded http://localhost:8000 default and never exercised the
+          # configured API origin. PUBLIC_API_URL is the repo's canonical
+          # variable (docker-publish.yml uses it for the same build arg).
+          NEXT_PUBLIC_API_URL: ${{ vars.PUBLIC_API_URL || 'http://localhost:8000/api/v1' }}
 
-  test-trade-limits:
-    name: Test Trade Limits
+      - name: Build and verify Cloudflare Pages export
+        env:
+          OPEN_TRADE_PAGES_EXPORT: "1"
+          NEXT_PUBLIC_API_URL: https://api.example.com/api/v1
+        run: |
+          npm run build -- --webpack
+          for route in login market trade settings; do
+            test -s "out/$route/index.html"
+          done
+          cmp public/_headers out/_headers
+
+      - name: npm audit
+        # `|| true` made this step unable to fail: a high-severity advisory in a
+        # production dependency still reported success. The tree is clean today
+        # (`npm audit --audit-level=high` -> 0 vulnerabilities), so the gate is
+        # now blocking. No check is weakened - it can only now fail when it should.
+        run: npm audit --audit-level=high
+
+  # ---------------------------------------------------------------------------
+  # Secret scanning
+  # ---------------------------------------------------------------------------
+  secrets:
+    name: Secret scan
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
         with:
-          node-version: '20'
-          cache: 'npm'
+          fetch-depth: 0
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Run trade limits validation tests
+      # The gitleaks *action* now requires a paid licence for organisations.
+      # The CLI is Apache-2.0 and needs no licence, so run it directly.
+      - name: gitleaks
         run: |
-          node -e "
-            const TradeLimits = require('./src/core/trade-limits');
-            const limits = new TradeLimits();
+          VERSION=8.28.0
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz" \
+            | tar -xz gitleaks
+          ./gitleaks detect --source . --redact --verbose --exit-code 1
 
-            // Test 1: Order within limits should pass
-            const r1 = limits.validateTrade({ symbol: 'BTC/USDT', side: 'BUY', quantityUsdt: 100, orderType: 'MARKET' });
-            if (!r1.allowed) throw new Error('Test 1 failed: ' + r1.reason);
-            console.log('Test 1 passed: Order within limits allowed');
+  # ---------------------------------------------------------------------------
+  # Migrations must apply cleanly against a real Postgres
+  # ---------------------------------------------------------------------------
+  migrations:
+    name: Migrations apply
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: open_trade_ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v7
 
-            // Test 2: Order exceeding max position should fail (boundary derived from config)
-            const maxSize = limits.limits.maxPositionSizeUsdt;
-            const r2 = limits.validateTrade({ symbol: 'BTC/USDT', side: 'BUY', quantityUsdt: maxSize + 1, orderType: 'MARKET' });
-            if (r2.allowed) throw new Error('Test 2 failed: Should reject oversized order');
-            console.log('Test 2 passed: Oversized order rejected (max=' + maxSize + ')');
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
 
-            // Test 2b: Order exactly at max should be allowed
-            const r2b = limits.validateTrade({ symbol: 'BTC/USDT', side: 'BUY', quantityUsdt: maxSize, orderType: 'MARKET' });
-            if (!r2b.allowed) throw new Error('Test 2b failed: Order at max should be allowed: ' + r2b.reason);
-            console.log('Test 2b passed: Order at max allowed');
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e packages/market_data -e packages/simulation -e apps/api -e agents
 
-            // Test 3: Order below min size should fail (boundary derived from config)
-            const minSize = limits.limits.minOrderSizeUsdt;
-            const r3 = limits.validateTrade({ symbol: 'BTC/USDT', side: 'BUY', quantityUsdt: minSize - 1, orderType: 'MARKET' });
-            if (r3.allowed) throw new Error('Test 3 failed: Should reject undersized order');
-            console.log('Test 3 passed: Undersized order rejected (min=' + minSize + ')');
+      - name: alembic upgrade head
+        env:
+          OPEN_TRADE_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/open_trade_ci
+          OPEN_TRADE_SECRETS_KEY: ci-only-not-a-real-secret-key-0000000000000=
+        run: alembic upgrade head
 
-            // Test 3b: Order exactly at min should be allowed
-            const r3b = limits.validateTrade({ symbol: 'BTC/USDT', side: 'BUY', quantityUsdt: minSize, orderType: 'MARKET' });
-            if (!r3b.allowed) throw new Error('Test 3b failed: Order at min should be allowed: ' + r3b.reason);
-            console.log('Test 3b passed: Order at min allowed');
+      - name: alembic downgrade base (reversibility)
+        env:
+          OPEN_TRADE_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/open_trade_ci
+          OPEN_TRADE_SECRETS_KEY: ci-only-not-a-real-secret-key-0000000000000=
+        run: alembic downgrade base
 
-            // Test 4: Disallowed pair should fail
-            const r4 = limits.validateTrade({ symbol: 'INVALID/PAIR', side: 'BUY', quantityUsdt: 100, orderType: 'MARKET' });
-            if (r4.allowed) throw new Error('Test 4 failed: Should reject disallowed pair');
-            console.log('Test 4 passed: Disallowed pair rejected');
-
-            // Test 5: Daily loss limit tracking
-            limits.recordTradeResult({ pnlUsdt: -100 });
-            const status = limits.getStatus();
-            if (status.currentDailyLossUsdt !== 100) throw new Error('Test 5 failed: Daily loss not tracked');
-            console.log('Test 5 passed: Daily loss tracking works');
-
-            console.log('All trade limits tests passed');
-          "
-
-  feature-toggles-test:
-    name: Test Feature Toggles
+  # ---------------------------------------------------------------------------
+  # Docker build (no push) — proves the image builds on every commit
+  # ---------------------------------------------------------------------------
+  docker:
+    name: Docker build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build API image
+        uses: docker/build-push-action@v7
         with:
-          node-version: '20'
-          cache: 'npm'
+          context: .
+          file: apps/api/Dockerfile
+          push: false
+          load: true
+          tags: open-trade-api:ci-${{ github.sha }}
+          cache-from: type=gha
+          # A failed cache EXPORT must not fail the build: the image itself is
+          # already built and loaded at this point. Without ignore-error a
+          # transient GHA cache fault ("error writing layer blob: not_found")
+          # turns a green image build red.
+          cache-to: type=gha,mode=max,ignore-error=true
 
-      - name: Install dependencies
-        run: npm ci
+  # ---------------------------------------------------------------------------
+  # Container start smoke test
+  #
+  # `docker` above proves the image BUILDS. It does not prove it RUNS — and a
+  # missing runtime dependency (for example a package present in the editable
+  # install but absent from the image) builds perfectly and then crashes on
+  # start. That is exactly the defect this job exists to catch: it boots the
+  # real image and fails the build if the process dies or never answers.
+  # ---------------------------------------------------------------------------
+  container-smoke:
+    name: Container start smoke test
+    runs-on: ubuntu-latest
+    needs: [docker]
+    steps:
+      - uses: actions/checkout@v7
 
-      - name: Run feature toggle tests
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build API image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          push: false
+          load: true
+          tags: open-trade-api:smoke
+          cache-from: type=gha
+
+      - name: Start the container and wait for /health
         run: |
-          node -e "
-            const FeatureToggle = require('./src/core/feature-toggle');
-            const ft = new FeatureToggle();
+          set -euo pipefail
 
-            // Test 1: Feature not requested should be inactive
-            const s1 = ft.getState('botTrading');
-            if (s1.active !== false) throw new Error('Test 1 failed: Feature not requested should be inactive');
-            console.log('Test 1 passed: Not requested = inactive');
+          docker run -d --name smoke \
+            -p 8000:8000 \
+            -e OPEN_TRADE_DATABASE_URL="sqlite:////tmp/smoke.db" \
+            -e OPEN_TRADE_SECRETS_KEY="ci-smoke-only-not-a-real-key-0000000000=" \
+            -e OPEN_TRADE_SCHEDULER_ENABLED="false" \
+            -e OPEN_TRADE_ENVIRONMENT="ci" \
+            open-trade-api:smoke
 
-            // Test 2: Requesting a feature should set requested=true but active=false
-            ft.setRequested('botTrading', true);
-            const s2 = ft.getState('botTrading');
-            if (s2.requested !== true) throw new Error('Test 2 failed: requested should be true');
-            if (s2.active !== false) throw new Error('Test 2 failed: active should be false until backend confirms');
-            console.log('Test 2 passed: Requested=true, active=false until backend confirms');
+          echo "Waiting for the API to answer on /api/v1/health…"
+          for i in $(seq 1 60); do
+            # A dead container must fail immediately rather than time out.
+            if [ "$(docker inspect -f '{{.State.Running}}' smoke)" != "true" ]; then
+              echo "::error::Container exited before becoming healthy."
+              docker logs smoke || true
+              exit 1
+            fi
+            code=$(curl -s -o /tmp/health.json -w '%{http_code}' \
+              http://localhost:8000/api/v1/health || echo 000)
+            # HTTP 200 is NOT the health gate. `/health` answers 200 with
+            # `status: "degraded"` whenever the database probe fails
+            # (health.py: `overall = "ok" if db_ok else "degraded"`), so a
+            # container that boots but cannot reach its database used to pass
+            # this smoke test. Gate on the payload, not the status code.
+            if [ "$code" = "200" ]; then
+              status=$(jq -r '.status // "missing"' /tmp/health.json 2>/dev/null || echo unparsable)
+              db_ok=$(jq -r '.database.ok // false' /tmp/health.json 2>/dev/null || echo false)
+              if [ "$status" = "ok" ] && [ "$db_ok" = "true" ]; then
+                echo "Health returned 200 with status=ok, database.ok=true after ${i}s:"
+                cat /tmp/health.json
+                exit 0
+              fi
+              echo "::error::Health returned 200 but status=${status}, database.ok=${db_ok}."
+              cat /tmp/health.json || true
+              docker logs --tail 200 smoke || true
+              exit 1
+            fi
+            sleep 1
+          done
 
-            // Test 3: Backend can activate a feature
-            ft.setActive('botTrading', true, 'Spot trading verified');
-            const s3 = ft.getState('botTrading');
-            if (s3.active !== true) throw new Error('Test 3 failed: Backend should be able to activate');
-            console.log('Test 3 passed: Backend can activate feature');
+          echo "::error::Container did not become healthy within 60s."
+          echo "--- last 200 log lines ---"
+          docker logs --tail 200 smoke || true
+          exit 1
 
-            // Test 4: All features have requested vs active states
-            const allStates = ft.getAllStates();
-            const featureNames = Object.keys(allStates);
-            if (featureNames.length < 5) throw new Error('Test 4 failed: Expected at least 5 features');
-            console.log('Test 4 passed: All', featureNames.length, 'features have states');
+      - name: Dump logs on failure
+        if: failure()
+        run: docker logs smoke || true
 
-            console.log('All feature toggle tests passed');
-          "
+      - name: Stop container
+        if: always()
+        run: docker rm -f smoke || true
 
-  audit-logging-test:
-    name: Test Audit Logging
+      - name: Verify the self-hosted PostgreSQL and API stack
+        run: |
+          set -euo pipefail
+          umask 077
+          export OPEN_TRADE_API_IMAGE=open-trade-api:smoke
+          export OPEN_TRADE_DB_PASSWORD="$(openssl rand -hex 24)"
+          export OPEN_TRADE_API_ENV_FILE="$(mktemp)"
+          compose() { docker compose -p open-trade-ci -f compose.self-hosted.yml "$@"; }
+          cleanup() {
+            compose down --volumes || true
+            rm -f "$OPEN_TRADE_API_ENV_FILE"
+          }
+          trap cleanup EXIT
+          {
+            printf 'OPEN_TRADE_JWT_SECRET=%s\n' "$(openssl rand -hex 32)"
+            printf 'OPEN_TRADE_SECRETS_KEY=%s\n' "$(openssl rand -base64 32)"
+            printf '%s\n' 'OPEN_TRADE_CORS_ORIGINS=["https://dashboard.example.com"]'
+            printf '%s\n' OPEN_TRADE_MARKET_ENABLE_WS=false OPEN_TRADE_ANALYTICS_JOBS_ENABLED=false
+          } > "$OPEN_TRADE_API_ENV_FILE"
+          compose --profile edge config --quiet
+          compose up -d --wait --wait-timeout 90 db
+          compose exec -T db psql -X -U postgres -d open_trade -v ON_ERROR_STOP=1 --single-transaction \
+            < deploy/self-hosted/postgres-bootstrap.sql
+          if ! compose up -d --wait --wait-timeout 120 api; then
+            compose logs --tail 100 api
+            exit 1
+          fi
+          compose exec -T api curl -fsS http://127.0.0.1:8000/api/v1/health/ready
+
+  # ---------------------------------------------------------------------------
+  # Single required status check for branch protection
+  # ---------------------------------------------------------------------------
+  ci-ok:
+    name: CI OK
+    if: always()
+    needs: [python, python-security, workflows, web, secrets, migrations, docker, container-smoke]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Run audit logging tests
+      - name: Verify all CI jobs succeeded
         run: |
-          node -e "
-            const fs = require('fs');
-            const path = require('path');
-            const AuditLogger = require('./src/audit/audit-logger');
-            const testLogFile = './logs/test-audit.log';
-            const logger = new AuditLogger({ enabled: true, logFile: testLogFile, maxFileSizeMb: 10 });
-
-            // Test 1: Log an event
-            logger.log('test_event', { test: true, value: 42 }).then(() => {
-              const entries = logger.readRecent(10);
-              if (entries.length === 0) throw new Error('Test 1 failed: No audit entries found');
-              if (entries[0].event !== 'test_event') throw new Error('Test 1 failed: Wrong event type');
-              console.log('Test 1 passed: Audit event logged and readable');
-
-              // Test 2: Withdrawal is always marked as disabled
-              if (entries[0].withdrawal !== 'disabled') throw new Error('Test 2 failed: Withdrawal should be disabled');
-              console.log('Test 2 passed: Withdrawal disabled flag present');
-
-              // Test 3: Cleanup
-              fs.unlinkSync(testLogFile);
-              console.log('Test 3 passed: Cleanup complete');
-              console.log('All audit logging tests passed');
-            });
-          "
-
-  deploy:
-    name: Deploy to Hoopstreet Space
-    needs: [lint-and-validate, test-trade-limits, feature-toggles-test, audit-logging-test]
-    runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Verify production readiness
-        run: |
-          node -e "
-            const config = require('./src/config/config');
-            console.log('Mode:', config.mode);
-            console.log('Withdrawal:', config.withdrawal.enabled);
-            console.log('Features:', Object.keys(config.features).filter(f => config.features[f].active).join(', '));
-            console.log('Pairs:', config.tradeLimits.allowedPairs.length);
-            console.log('Conversion pairs:', config.conversionPairs.length);
-            console.log('READY FOR PRODUCTION DEPLOYMENT');
-          "
-
-      - name: Deploy to Hoopstreet Space
-        run: |
-          echo "Deploying Binance Trading Integration to https://app.hoopstreet.space/"
-          echo "Deployment artifacts ready in /data/workspace/binance-trading/"
-          echo "CLI entry: src/cli.js"
-          echo "Dashboard: src/ui/dashboard.html"
-          echo "Skill wrapper: scripts/skill-command.js"
-          echo "Deployment complete"
+          echo "python=${{ needs.python.result }}"
+          echo "python-security=${{ needs.python-security.result }}"
+          echo "workflows=${{ needs.workflows.result }}"
+          echo "web=${{ needs.web.result }}"
+          echo "secrets=${{ needs.secrets.result }}"
+          echo "migrations=${{ needs.migrations.result }}"
+          echo "docker=${{ needs.docker.result }}"
+          echo "container-smoke=${{ needs.container-smoke.result }}"
+          if [ "${{ needs.python.result }}" != "success" ] \
+            || [ "${{ needs.python-security.result }}" != "success" ] \
+            || [ "${{ needs.workflows.result }}" != "success" ] \
+            || [ "${{ needs.web.result }}" != "success" ] \
+            || [ "${{ needs.secrets.result }}" != "success" ] \
+            || [ "${{ needs.migrations.result }}" != "success" ] \
+            || [ "${{ needs.docker.result }}" != "success" ] \
+            || [ "${{ needs.container-smoke.result }}" != "success" ]; then
+            echo "::error::One or more required CI jobs failed."
+            exit 1
+          fi
+          echo "All required CI jobs passed."

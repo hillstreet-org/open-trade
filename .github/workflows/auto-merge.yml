@@ -1,0 +1,333 @@
+name: Auto-merge on green CI
+
+# Merge a pull request automatically once CI is green AND the change is
+# eligible under the repository's review policy.
+#
+# Policy (single source of truth, shared with pr-validation.yml):
+#   * high risk  - touches a security- or deployment-sensitive path
+#                  (.github/workflows/, apps/api/app/{security,ratelimit,config,db}.py,
+#                  database/migrations/, SECURITY.md, Dockerfile, apps/api/Dockerfile)
+#                  -> a human review is required; automatic merge is NEVER permitted.
+#   * medium risk - more than 40 files changed -> a human review is recommended;
+#                  automatic merge is not permitted.
+#   * low risk   - everything else -> eligible for automatic merge, but ONLY when
+#                  a maintainer has applied the `automerge-approved` label.
+#
+# This workflow previously merged on green CI alone, with no risk or label gate,
+# while pr-validation.yml documented and enforced the opposite policy. The two
+# are now consistent: this workflow applies the same risk assessment and the same
+# label requirement before it merges. No check is weakened, skipped or disabled -
+# the gate is strictly stricter than before.
+#
+# Trigger design (this matters):
+#   * `pull_request` fires when a PR is opened or updated, so a PR is picked up
+#     immediately.
+#   * `workflow_run` on the CI workflow fires when CI finishes, so the merge
+#     happens as soon as the checks are green.
+#
+# An earlier revision also listened to `check_suite`. That was a defect: this
+# workflow's own run produces a check suite, so every run re-triggered the
+# workflow and it looped (26 runs on a single merge). `workflow_run` is scoped
+# to the CI workflow by name, so it cannot re-trigger itself.
+#
+# Implementation note (this matters):
+#   Every step here is `actions/github-script`, not bash + `gh`. The previous
+#   revision rewrote the steps as bash calling the `gh` CLI; that form has
+#   never succeeded on this repository - run 44686826133 failed in "Resolve the
+#   pull request" after 13s, before any gate ran - while the github-script form
+#   it replaced passed that same step (run 44661310618). `gh` is used nowhere
+#   else in this repo. github-script also gives typed API errors instead of a
+#   bare non-zero exit, so a failure here is diagnosable.
+#
+# Safety properties kept:
+#   * only ever merges into `main`
+#   * only when a "CI OK" check run is present and green on the exact head SHA
+#     (fail closed: no "CI OK" means no merge)
+#   * this workflow's own check runs are excluded from that count, so the gate
+#     cannot wait on itself
+#   * the head SHA is re-read immediately before merging
+#   * drafts, forks and unmergeable PRs are refused
+#   * a merge to `main` triggers docker-publish.yml, which deploys to Railway
+#
+# Refusals must not look like successes (this also matters):
+#   Every refusal used to `exit 0`, which marks the *step* green. The merge
+#   step was gated on the PR number alone, so a refused PR - red CI, no
+#   "CI OK", a draft, a fork, a non-main base - fell straight through and was
+#   merged anyway. Each gate now records `proceed=false` and the merge step
+#   requires `proceed == 'true'` from all of them. The gate is strictly
+#   stricter than before; no check is weakened, skipped or disabled.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+  actions: write
+
+concurrency:
+  group: auto-merge-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  auto-merge:
+    name: Auto-merge when CI is green
+    runs-on: ubuntu-latest
+    if: >
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+    steps:
+      - name: Resolve the pull request and apply the guards
+        id: pr
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+
+            // A `workflow_run` event carries no pull request, so resolve it
+            // from the head SHA. A `pull_request` event carries the number.
+            let number = context.payload.pull_request?.number;
+            if (!number) {
+              const sha = context.payload.workflow_run?.head_sha;
+              if (!sha) {
+                core.notice('No pull request and no head SHA; nothing to do.');
+                return;
+              }
+              const { data } = await github.rest.pulls.list({
+                owner, repo, state: 'open', base: 'main', per_page: 100,
+              });
+              const match = data.find((p) => p.head.sha === sha);
+              if (!match) {
+                core.notice(`No open pull request for ${sha}; nothing to do.`);
+                return;
+              }
+              number = match.number;
+            }
+
+            // Guards, applied to the resolved PR rather than to the event.
+            // Every refusal sets proceed=false; the merge step requires it.
+            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number });
+            if (pr.state !== 'open') {
+              core.notice(`PR #${number} is ${pr.state}; nothing to merge.`);
+              core.setOutput('proceed', 'false');
+              return;
+            }
+            if (pr.draft) {
+              core.notice(`PR #${number} is a draft; not merging.`);
+              core.setOutput('proceed', 'false');
+              return;
+            }
+            if (pr.base.ref !== 'main') {
+              core.notice(`PR #${number} targets ${pr.base.ref}, not main; not merging.`);
+              core.setOutput('proceed', 'false');
+              return;
+            }
+            if (pr.head.repo.full_name !== `${owner}/${repo}`) {
+              core.notice(`PR #${number} comes from a fork; its CI is not evidence about this repo.`);
+              core.setOutput('proceed', 'false');
+              return;
+            }
+
+            core.setOutput('number', String(number));
+            core.setOutput('proceed', 'true');
+            core.info(`PR #${number} passed the guards.`);
+
+      - name: Apply the review policy (risk + label)
+        id: policy
+        if: steps.pr.outputs.proceed == 'true'
+        uses: actions/github-script@v9
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const pull_number = Number(process.env.PR_NUMBER);
+
+            // The same risk rule pr-validation.yml applies. A change is "low
+            // risk" only when it touches nothing security- or deployment-
+            // sensitive and is not larger than usual.
+            const HIGH_RISK = /^(\.github\/workflows\/|apps\/api\/app\/(security|ratelimit|config|db)\.py|database\/migrations\/|SECURITY\.md|Dockerfile|apps\/api\/Dockerfile)/;
+
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner, repo, pull_number, per_page: 100,
+            });
+            const changed = files.map((f) => f.filename);
+            const highRisk = changed.some((f) => HIGH_RISK.test(f));
+            const risk = highRisk ? 'high' : (changed.length > 40 ? 'medium' : 'low');
+
+            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number });
+            const labels = (pr.labels || []).map((l) => l.name);
+            const approved = labels.includes('automerge-approved');
+
+            core.info(`PR #${pull_number}: risk=${risk}, files=${changed.length}, automerge-approved=${approved}`);
+
+            if (risk === 'high') {
+              core.notice(`PR #${pull_number} touches a security- or deployment-sensitive path; a human review is required and automatic merge is not permitted.`);
+              core.setOutput('proceed', 'false');
+              return;
+            }
+            if (risk === 'medium') {
+              core.notice(`PR #${pull_number} changes ${changed.length} files (> 40); a human review is recommended and automatic merge is not permitted.`);
+              core.setOutput('proceed', 'false');
+              return;
+            }
+            if (!approved) {
+              core.notice(`PR #${pull_number} is low risk but has no "automerge-approved" label; waiting for a maintainer.`);
+              core.setOutput('proceed', 'false');
+              return;
+            }
+
+            core.setOutput('proceed', 'true');
+            core.info(`PR #${pull_number} is low risk and approved for automatic merge.`);
+
+      - name: Wait for "CI OK" to be green on the exact head SHA
+        id: gate
+        if: steps.pr.outputs.proceed == 'true' && steps.policy.outputs.proceed == 'true'
+        uses: actions/github-script@v9
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const pull_number = Number(process.env.PR_NUMBER);
+            const deadline = Date.now() + 90 * 60 * 1000;
+            let last = 'no "CI OK" check run seen yet';
+
+            // This workflow's own check runs are on the same SHA. Counting them
+            // means waiting for ourselves, which is what burned 90 minutes on
+            // run 44661310618.
+            const SELF = new Set(['Auto-merge when CI is green', 'Auto-merge (verified)']);
+
+            while (Date.now() < deadline) {
+              const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number });
+              if (pr.state !== 'open') {
+                core.notice(`PR #${pull_number} is ${pr.state}; nothing to merge.`);
+                core.setOutput('proceed', 'false');
+                return;
+              }
+              if (pr.draft) {
+                core.notice(`PR #${pull_number} is a draft; not merging.`);
+                core.setOutput('proceed', 'false');
+                return;
+              }
+              const sha = pr.head.sha;
+
+              // `listForRef` is the REST method; `listCheckRunsForRef` is the
+              // name of the octokit *plugin* method and does not exist on
+              // `github.rest.checks`, so calling it throws.
+              const { data } = await github.rest.checks.listForRef({
+                owner, repo, ref: sha, per_page: 100,
+              });
+              const runs = (data.check_runs || []).filter((r) => !SELF.has(r.name));
+
+              const failed = runs.filter(
+                (r) => r.status === 'completed' && !['success', 'neutral', 'skipped'].includes(r.conclusion)
+              );
+              if (failed.length > 0) {
+                core.setFailed(
+                  `CI is red on ${sha}: ${failed.map((r) => `${r.name}=${r.conclusion}`).join(', ')}; not merging.`
+                );
+                core.setOutput('proceed', 'false');
+                return;
+              }
+
+              const pending = runs.filter((r) => r.status !== 'completed');
+              const ciOk = runs.find((r) => r.name === 'CI OK');
+
+              // Fail closed. An empty check-run list used to count as "all
+              // green", so a PR whose CI had not started yet was merged
+              // unverified.
+              if (!ciOk) {
+                last = 'no "CI OK" check run yet';
+              } else if (ciOk.status !== 'completed') {
+                last = `CI OK ${ciOk.status}`;
+              } else if (ciOk.conclusion !== 'success') {
+                core.setFailed(`"CI OK" concluded "${ciOk.conclusion}" on ${sha}; refusing to merge.`);
+                core.setOutput('proceed', 'false');
+                return;
+              } else if (pending.length === 0) {
+                core.info(`All checks green and "CI OK" passed on ${sha}.`);
+                core.setOutput('sha', sha);
+                core.setOutput('proceed', 'true');
+                return;
+              } else {
+                last = `${pending.length} check(s) still running`;
+              }
+
+              core.info(`Waiting: ${last}`);
+              await new Promise((resolve) => setTimeout(resolve, 30000));
+            }
+
+            core.setFailed(`Timed out waiting for "CI OK" (last seen: ${last}).`);
+            core.setOutput('proceed', 'false');
+
+      - name: Re-read the head SHA and merge
+        id: merge
+        if: steps.pr.outputs.proceed == 'true' && steps.policy.outputs.proceed == 'true' && steps.gate.outputs.proceed == 'true'
+        uses: actions/github-script@v9
+        env:
+          VERIFIED_SHA: ${{ steps.gate.outputs.sha }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const pull_number = Number(process.env.PR_NUMBER);
+            const sha = process.env.VERIFIED_SHA;
+
+            // The head may have moved while we waited. Never merge a commit
+            // that was not the one CI verified.
+            const { data: fresh } = await github.rest.pulls.get({ owner, repo, pull_number });
+            if (fresh.head.sha !== sha) {
+              core.setFailed(`PR head moved from ${sha} to ${fresh.head.sha}; a fresh run is required.`);
+              return;
+            }
+            if (fresh.mergeable === false) {
+              core.setFailed('PR is not mergeable (conflicts); refusing to merge.');
+              return;
+            }
+
+            // Re-read the check run immediately before merging: the state we
+            // saw a moment ago is not a guarantee about right now.
+            const { data: checks } = await github.rest.checks.listForRef({
+              owner, repo, ref: sha, per_page: 100,
+            });
+            const ok = (checks.check_runs || []).filter((r) => r.name === 'CI OK');
+            if (ok.length === 0 || ok[0].conclusion !== 'success') {
+              core.setFailed(`"CI OK" is not green on ${sha}; refusing to merge.`);
+              return;
+            }
+
+            await github.rest.pulls.merge({
+              owner, repo, pull_number, sha, merge_method: 'squash',
+            });
+            core.setOutput('merged', 'true');
+            core.info(`Merged #${pull_number} at ${sha} after "CI OK" passed.`);
+
+      # A merge performed with the repository GITHUB_TOKEN does NOT trigger
+      # `push` workflows: GitHub suppresses runs for events created by that
+      # token to stop recursion. Without this step the merge lands on main with
+      # no CI run and no docker-publish/deploy run, and production stays on the
+      # previous commit. `workflow_dispatch` is not subject to that
+      # suppression, and it is the only way to start them without a PAT.
+      - name: Dispatch CI and deploy for the merge commit
+        if: steps.merge.outputs.merged == 'true'
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            for (const workflow_id of ['ci.yml', 'docker-publish.yml']) {
+              await github.rest.actions.createWorkflowDispatch({
+                owner, repo, workflow_id, ref: 'main',
+              });
+              core.info(`Dispatched ${workflow_id} on main.`);
+            }

@@ -1,0 +1,48 @@
+# Version control / CI
+.git
+.gitignore
+.github
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+.coverage.*
+
+# Node
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+npm-debug.log*
+
+# Local state and databases — never bake runtime state into an image
+*.db
+*.db-shm
+*.db-wal
+var/
+state/
+logs/
+*.log
+
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Docs and editor noise
+docs/
+*.md
+!README.md
+.DS_Store
+.idea/
+.vscode/

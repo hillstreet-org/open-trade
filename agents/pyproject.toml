@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "open-trade-agents"
+version = "0.1.0"
+description = "Open Trade agent layer: orchestrator plus six specialist agents. Agents narrate; the deterministic engine decides."
+requires-python = ">=3.11"
+dependencies = [
+  "open-trade-simulation",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pytest-asyncio>=0.23"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["open_trade_agents*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]

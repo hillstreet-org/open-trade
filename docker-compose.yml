@@ -1,0 +1,51 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: open_trade
+      POSTGRES_PASSWORD: open_trade
+      POSTGRES_DB: open_trade
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U open_trade"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    environment:
+      OPEN_TRADE_DATABASE_URL: postgresql+psycopg://open_trade:open_trade@db:5432/open_trade
+      OPEN_TRADE_ENVIRONMENT: production
+      OPEN_TRADE_DEBUG: "false"
+      OPEN_TRADE_JWT_SECRET: change-me-in-production
+      OPEN_TRADE_INITIAL_CAPITAL_PHP: "500"
+      OPEN_TRADE_TRACKED_SYMBOLS: '["BTCUSDT","ETHUSDT","SOLUSDT"]'
+      OPEN_TRADE_STATE_DIR: /data/state
+    ports:
+      - "8000:8000"
+    volumes:
+      - apistate:/data
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000/api/v1
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+
+volumes:
+  pgdata:
+  apistate:

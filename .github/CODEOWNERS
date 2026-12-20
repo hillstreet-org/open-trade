@@ -1,0 +1,10 @@
+# Default owners for everything in the repository.
+*                       @master-kanor
+
+# Security-sensitive surfaces require an explicit review.
+/SECURITY.md            @master-kanor
+/.github/workflows/     @master-kanor
+/apps/api/app/security.py   @master-kanor
+/apps/api/app/ratelimit.py  @master-kanor
+/apps/api/app/config.py     @master-kanor
+/database/migrations/       @master-kanor

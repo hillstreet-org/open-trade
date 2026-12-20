@@ -1,0 +1,294 @@
+name: PR Validation
+
+# Validates a pull request and posts a review summary as a PR comment.
+# Read-only: this workflow never deploys and never writes to the repository.
+#
+# The `automerge` job at the bottom is the workflow that turns auto-merge on.
+# It only ever acts on a PR whose head commit carries a green "CI OK" check
+# run, so nothing merges before the full CI gate has passed.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+    # No `branches:` filter on pull_request, deliberately - same reason as ci.yml.
+    #
+    # On a `pull_request` event `branches:` filters the BASE branch, not the
+    # head. With `branches: [main, develop]` a pull request whose base is
+    # another feature branch - a stacked PR - triggered no PR Validation at
+    # all: no ruff, no pytest, no risk assessment, no review summary. ci.yml
+    # already dropped this filter for exactly that reason (PR #98); this file
+    # kept it, so a stacked PR got the CI gate but not the validation gate.
+    #
+    # Widening the trigger must not widen where `automerge` can merge, so the
+    # automerge job below now also requires base == main.
+
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  validate:
+    name: Validate changes
+    runs-on: ubuntu-latest
+    outputs:
+      risk: ${{ steps.assess.outputs.risk }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e packages/market_data -e packages/simulation -e apps/api -e agents
+          pip install pytest pytest-asyncio httpx ruff pyotp
+
+      - name: Lint
+        run: ruff check apps packages database scripts agents
+
+      - name: Tests
+        run: pytest packages apps/api agents tests -q
+
+      - name: Changed files
+        id: changed
+        run: |
+          # Do NOT fetch the base branch with --depth=1. The checkout above
+          # already has full history (fetch-depth: 0); grafting a shallow
+          # boundary onto origin/<base> destroys the merge base, so the
+          # three-dot diff dies with "fatal: origin/main...HEAD: no merge base"
+          # (exit 128) and the whole validation job goes red.
+          git fetch origin "${{ github.base_ref }}"
+          if ! git diff --name-only "origin/${{ github.base_ref }}...HEAD" > changed.txt; then
+            echo "::warning::No merge base with origin/${{ github.base_ref }}; falling back to a two-dot diff."
+            git diff --name-only "origin/${{ github.base_ref }}" HEAD > changed.txt
+          fi
+          echo "count=$(wc -l < changed.txt)" >> "$GITHUB_OUTPUT"
+          cat changed.txt
+
+      - name: Assess risk
+        id: assess
+        run: |
+          # A change is "low risk" only when it touches nothing security- or
+          # deployment-sensitive. Anything else requires a human review.
+          if grep -qE '^(\.github/workflows/|apps/api/app/(security|ratelimit|config|db)\.py|database/migrations/|SECURITY\.md|Dockerfile|apps/api/Dockerfile)' changed.txt; then
+            echo "risk=high" >> "$GITHUB_OUTPUT"
+          elif [ "${{ steps.changed.outputs.count }}" -gt 40 ]; then
+            echo "risk=medium" >> "$GITHUB_OUTPUT"
+          else
+            echo "risk=low" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build review summary
+        run: |
+          {
+            echo "## Automated review summary"
+            echo
+            echo "**Risk assessment:** \`${{ steps.assess.outputs.risk }}\`"
+            echo "**Files changed:** ${{ steps.changed.outputs.count }}"
+            echo
+            echo "### Changed files"
+            echo '```'
+            cat changed.txt
+            echo '```'
+            echo
+            echo "### Checks"
+            echo "| Check | Result |"
+            echo "| --- | --- |"
+            echo "| ruff lint | passed |"
+            echo "| pytest (packages + api) | passed |"
+            echo
+            if [ "${{ steps.assess.outputs.risk }}" = "high" ]; then
+              echo "> ⚠️ This change touches a security- or deployment-sensitive path."
+              echo "> A human review is required; automatic merge is not permitted."
+            elif [ "${{ steps.assess.outputs.risk }}" = "medium" ]; then
+              echo "> This change is larger than usual. A human review is recommended."
+            else
+              echo "> Low-risk change. Eligible for automatic merge **only** when the"
+              echo "> \`automerge-approved\` label is applied by a maintainer **and** the"
+              echo "> \`CI OK\` check run is green on the head commit."
+            fi
+          } > summary.md
+          cat summary.md
+
+      - name: Post summary comment
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const fs = require('fs');
+            const body = fs.readFileSync('summary.md', 'utf8');
+            const marker = '## Automated review summary';
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+            const existing = comments.find(c => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }
+
+  # ---------------------------------------------------------------------------
+  # Automatic merge is deliberately narrow: low risk AND an explicit
+  # maintainer-applied label AND a green "CI OK" check run on the head commit.
+  # Everything else waits for a human.
+  #
+  # Two mechanisms, in order:
+  #   1. GitHub's native auto-merge (enablePullRequestAutoMerge). This is the
+  #      preferred path: GitHub itself holds the merge until every required
+  #      check and review is satisfied.
+  #   2. If the repository cannot use native auto-merge (it is a private repo
+  #      on a plan where the setting is unavailable), fall back to a merge that
+  #      is performed only after re-reading "CI OK" on the exact head SHA.
+  #      Nothing is merged on a red, missing or stale check.
+  # ---------------------------------------------------------------------------
+  automerge:
+    name: Auto-merge (verified)
+    needs: validate
+    if: >
+      github.event.pull_request.base.ref == 'main' &&
+      needs.validate.outputs.risk == 'low' &&
+      contains(github.event.pull_request.labels.*.name, 'automerge-approved') &&
+      github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      checks: read
+      # Needed by the post-merge dispatch below (actions.createWorkflowDispatch).
+      actions: write
+    steps:
+      - name: Wait for "CI OK" on the PR head commit
+        id: gate
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const sha = context.payload.pull_request.head.sha;
+            const deadline = Date.now() + 60 * 60 * 1000;
+            let last = 'no "CI OK" check run seen yet';
+
+            while (Date.now() < deadline) {
+              // Octokit exposes this endpoint as checks.listForRef
+              // (GET /repos/{owner}/{repo}/commits/{ref}/check-runs).
+              // `listCheckRunsForRef` does not exist and threw a TypeError,
+              // which failed this gate on every run instead of waiting.
+              const { data } = await github.rest.checks.listForRef({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref: sha,
+                per_page: 100,
+              });
+              const runs = (data.check_runs || []).filter((r) => r.name === 'CI OK');
+              if (runs.length > 0) {
+                const run = runs[0];
+                last = `${run.status}/${run.conclusion}`;
+                if (run.status === 'completed') {
+                  if (run.conclusion !== 'success') {
+                    core.setFailed(`"CI OK" concluded "${run.conclusion}" on ${sha}; refusing to merge.`);
+                    return;
+                  }
+                  core.setOutput('sha', sha);
+                  console.log(`"CI OK" passed on ${sha}.`);
+                  return;
+                }
+              }
+              await new Promise((resolve) => setTimeout(resolve, 30000));
+            }
+
+            core.setFailed(`Timed out waiting for "CI OK" on ${sha} (last seen: ${last}).`);
+
+      - name: Enable auto-merge, or merge once verified
+        uses: actions/github-script@v9
+        env:
+          VERIFIED_SHA: ${{ steps.gate.outputs.sha }}
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const pull_number = context.payload.pull_request.number;
+            const sha = process.env.VERIFIED_SHA;
+
+            // The head may have moved while we waited. Never merge a commit
+            // that was not the one CI verified.
+            const { data: fresh } = await github.rest.pulls.get({ owner, repo, pull_number });
+            if (fresh.head.sha !== sha) {
+              core.setFailed(`PR head moved from ${sha} to ${fresh.head.sha}; a fresh run is required.`);
+              return;
+            }
+            if (fresh.mergeable === false) {
+              core.setFailed('PR is not mergeable (conflicts); refusing to merge.');
+              return;
+            }
+
+            // 1. Preferred: hand the merge to GitHub's own auto-merge.
+            try {
+              const { repository } = await github.graphql(
+                `query($owner: String!, $repo: String!, $num: Int!) {
+                   repository(owner: $owner, name: $repo) {
+                     pullRequest(number: $num) { id }
+                   }
+                 }`,
+                { owner, repo, num: pull_number }
+              );
+              await github.graphql(
+                `mutation($id: ID!, $method: PullRequestMergeMethod!) {
+                   enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: $method }) {
+                     pullRequest { number autoMergeRequest { enabledAt } }
+                   }
+                 }`,
+                { id: repository.pullRequest.id, method: 'SQUASH' }
+              );
+              console.log('Native auto-merge enabled; GitHub will merge once all requirements pass.');
+              return;
+            } catch (error) {
+              core.warning(`Native auto-merge unavailable (${error.message}). Using the verified-merge fallback.`);
+            }
+
+            // 2. Fallback: re-read the check run immediately before merging.
+            const { data: checks } = await github.rest.checks.listForRef({
+              owner, repo, ref: sha, per_page: 100,
+            });
+            const ok = (checks.check_runs || []).filter((r) => r.name === 'CI OK');
+            if (ok.length === 0 || ok[0].conclusion !== 'success') {
+              core.setFailed(`"CI OK" is not green on ${sha}; refusing to merge.`);
+              return;
+            }
+
+            await github.rest.pulls.merge({
+              owner, repo, pull_number, sha, merge_method: 'squash',
+            });
+            console.log(`Merged #${pull_number} at ${sha} after "CI OK" passed.`);
+
+            // A merge performed with the repository GITHUB_TOKEN does NOT
+            // trigger `push` workflows: GitHub suppresses runs for events
+            // created by that token to stop recursion. Without this, the merge
+            // lands on main with no CI run and no docker-publish/deploy run,
+            // and production stays on the previous commit. `workflow_dispatch`
+            // is not subject to that suppression. auto-merge.yml already does
+            // this for its own merge path; this fallback path did not.
+            for (const workflow_id of ['ci.yml', 'docker-publish.yml']) {
+              await github.rest.actions.createWorkflowDispatch({
+                owner, repo, workflow_id, ref: 'main',
+              });
+              console.log(`Dispatched ${workflow_id} on main.`);
+            }
