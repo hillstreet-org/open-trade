@@ -1,0 +1,155 @@
+{
+  "$schema": "https://json-schema.org/draft/2024-10/schema",
+  "title": "AI Autonomous Gateway - Provider Registry (TEMPLATE)",
+  "description": "Replace every YOUR_... placeholder with your own credentials. Never commit real secrets.",
+  "providers": [
+    {
+      "id": "openrouter",
+      "name": "OpenRouter",
+      "type": "openai-compatible",
+      "base_url": "https://openrouter.ai/api/v1",
+      "auth": {
+        "kind": "bearer",
+        "token_env": "OPENROUTER_API_KEY",
+        "token_value": "YOUR_OPENROUTER_API_KEY"
+      },
+      "features": ["chat", "vision", "tools"],
+      "free_tier": true,
+      "notes": "Sign in at https://openrouter.ai with your Google account. Generate key in Keys page."
+    },
+    {
+      "id": "tencent-tokenhub",
+      "name": "Tencent TokenHub",
+      "type": "anthropic-compatible",
+      "base_url": "https://tokenhub-intl.tencentcloudmaas.com/v1",
+      "auth": {
+        "kind": "bearer",
+        "token_env": "TENCENT_TOKENHUB_API_KEY",
+        "token_value": "YOUR_TENCENT_TOKENHUB_API_KEY"
+      },
+      "features": ["chat", "vision"],
+      "free_tier": true,
+      "notes": "Install thcli: npm i -g tencent-tokenhub-cli. Run thcli auth login (browser OAuth)."
+    },
+    {
+      "id": "the-router",
+      "name": "TheRouter",
+      "type": "openai-compatible",
+      "base_url": "https://api.therouter.ai/v1",
+      "auth": {
+        "kind": "bearer",
+        "token_env": "THEROUTER_API_KEY",
+        "token_value": "YOUR_THEROUTER_API_KEY"
+      },
+      "features": ["chat", "routing"],
+      "free_tier": true,
+      "notes": "Dashboard: https://dashboard.therouter.ai/routing"
+    },
+    {
+      "id": "team-router",
+      "name": "TeamRouter",
+      "type": "openai-compatible",
+      "base_url": "https://api.teamorouter.com/v1",
+      "auth": {
+        "kind": "bearer",
+        "token_env": "TEAM_ROUTER_API_KEY",
+        "token_value": "YOUR_TEAM_ROUTER_API_KEY"
+      },
+      "features": ["chat", "routing"],
+      "free_tier": true,
+      "notes": "Models: https://teamorouter.com/models"
+    },
+    {
+      "id": "claw-router",
+      "name": "Claw Router",
+      "type": "openai-compatible",
+      "base_url": "https://api.clawrouter.ai/v1",
+      "auth": {
+        "kind": "bearer",
+        "token_env": "CLAW_ROUTER_API_KEY",
+        "token_value": "YOUR_CLAW_ROUTER_API_KEY"
+      },
+      "features": ["chat"],
+      "free_tier": true,
+      "notes": "Placeholder endpoint — replace with real base URL."
+    },
+    {
+      "id": "ollama-cloud",
+      "name": "Ollama Cloud",
+      "type": "ollama",
+      "base_url": "https://ollama.com",
+      "auth": {
+        "kind": "bearer",
+        "token_env": "OLLAMA_CLOUD_API_KEY",
+        "token_value": "YOUR_OLLAMA_CLOUD_API_KEY"
+      },
+      "features": ["chat"],
+      "free_tier": true,
+      "notes": "Self-host or cloud. Replace base_url with your Ollama endpoint."
+    },
+    {
+      "id": "railway-openai-compat",
+      "name": "Railway OpenAI-Compatible",
+      "type": "openai-compatible",
+      "base_url": "https://asiasouth.up.railway.app/v1",
+      "auth": {
+        "kind": "bearer",
+        "token_env": "RAILWAY_OPENAI_COMPAT_API_KEY",
+        "token_value": "YOUR_RAILWAY_OPENAI_COMPAT_API_KEY"
+      },
+      "features": ["chat"],
+      "free_tier": true,
+      "notes": "Placeholder — replace with your Railway deployment URL."
+    },
+    {
+      "id": "databricks",
+      "name": "Databricks AI Gateway",
+      "type": "openai-compatible",
+      "base_url": "https://YOUR_DATABRICKS_HOST.cloud.databricks.com/ai-gateway/mlflow/v1",
+      "auth": {
+        "kind": "bearer",
+        "token_env": "DATABRICKS_TOKEN",
+        "token_value": "YOUR_DATABRICKS_TOKEN"
+      },
+      "features": ["chat", "embeddings"],
+      "free_tier": false,
+      "notes": "Requires Databricks workspace. Not free by default."
+    },
+    {
+      "id": "cloudflare-r2",
+      "name": "Cloudflare R2 (object storage)",
+      "type": "s3-compatible",
+      "base_url": "https://YOUR_ACCOUNT_ID.r2.cloudflarestorage.com",
+      "auth": {
+        "kind": "access-secret",
+        "access_key_id_env": "CLOUDFLARE_R2_ACCESS_KEY_ID",
+        "access_key_id_value": "YOUR_CLOUDFLARE_R2_ACCESS_KEY_ID",
+        "secret_access_key_env": "CLOUDFLARE_R2_SECRET_ACCESS_KEY",
+        "secret_access_key_value": "YOUR_CLOUDFLARE_R2_SECRET_ACCESS_KEY"
+      },
+      "features": ["storage"],
+      "free_tier": true,
+      "notes": "Get keys from Cloudflare dashboard R2 page."
+    },
+    {
+      "id": "firecrawl-mcp",
+      "name": "Firecrawl MCP",
+      "type": "mcp-http",
+      "base_url": "https://mcp.firecrawl.dev/v2/mcp-oauth",
+      "auth": {
+        "kind": "oauth",
+        "token_env": "FIRECRAWL_API_KEY",
+        "token_value": "YOUR_FIRECRAWL_API_KEY"
+      },
+      "features": ["web-scraping"],
+      "free_tier": true,
+      "notes": "Configure via: claude mcp add --transport http firecrawl <url>"
+    }
+  ],
+  "default_models": {
+    "chat": "hy3",
+    "embedding": "system.ai.gte-large-en",
+    "vision": "claude-haiku-4.5",
+    "coding": "claude-sonnet-4"
+  }
+}

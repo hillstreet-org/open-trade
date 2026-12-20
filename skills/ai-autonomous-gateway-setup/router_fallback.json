@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2024-10/schema",
+  "title": "Router Fallback / Warm / Retry / Fixer Rules",
+  "description": "Consumed by a gateway layer for automatic provider switching.",
+  "version": 1,
+  "strategy": "warm-primary-with-fallback",
+  "providers": [
+    {
+      "id": "tencent-tokenhub",
+      "role": "warm-primary",
+      "health_check": "GET /v1/models",
+      "failure_threshold": 3,
+      "recovery_after_seconds": 300,
+      "fallback_to": ["openrouter", "the-router"]
+    },
+    {
+      "id": "openrouter",
+      "role": "fallback",
+      "health_check": "GET /api/v1/models",
+      "failure_threshold": 3,
+      "recovery_after_seconds": 300,
+      "fallback_to": ["the-router", "team-router"]
+    },
+    {
+      "id": "the-router",
+      "role": "fallback",
+      "failure_threshold": 3,
+      "recovery_after_seconds": 300,
+      "fallback_to": ["team-router", "railway-openai-compat"]
+    },
+    {
+      "id": "team-router",
+      "role": "fallback",
+      "failure_threshold": 3,
+      "recovery_after_seconds": 300,
+      "fallback_to": ["railway-openai-compat", "ollama-cloud"]
+    },
+    {
+      "id": "railway-openai-compat",
+      "role": "fallback",
+      "failure_threshold": 3,
+      "recovery_after_seconds": 600,
+      "fallback_to": ["ollama-cloud"]
+    },
+    {
+      "id": "ollama-cloud",
+      "role": "local-final-fallback",
+      "failure_threshold": 5,
+      "recovery_after_seconds": 600,
+      "fallback_to": []
+    }
+  ],
+  "retry": {
+    "max_attempts": 3,
+    "initial_backoff_ms": 1000,
+    "max_backoff_ms": 10000,
+    "backoff_multiplier": 2,
+    "retryable_status_codes": [408, 429, 500, 502, 503, 504],
+    "retryable_errors": ["ECONNREFUSED", "ETIMEDOUT", "ENOTFOUND"]
+  },
+  "fixer": {
+    "auto_rotate_on_auth_error": true,
+    "auto_rotate_on_rate_limit": true,
+    "cool_down_seconds": 60,
+    "mark_unhealthy_after_consecutive_failures": 3
+  },
+  "routing_rules": [
+    {
+      "condition": "model_starts_with:claude",
+      "preferred_provider": "tencent-tokenhub",
+      "fallback": ["openrouter", "the-router"]
+    },
+    {
+      "condition": "model_starts_with:gpt",
+      "preferred_provider": "openrouter",
+      "fallback": ["team-router", "railway-openai-compat"]
+    },
+    {
+      "condition": "task_type:vision",
+      "preferred_provider": "tencent-tokenhub",
+      "fallback": ["openrouter"]
+    },
+    {
+      "condition": "task_type:coding",
+      "preferred_provider": "tencent-tokenhub",
+      "fallback": ["openrouter", "the-router"]
+    }
+  ]
+}

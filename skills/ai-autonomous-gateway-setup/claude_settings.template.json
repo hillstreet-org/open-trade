@@ -1,0 +1,21 @@
+{
+  "env": {
+    "ANTHROPIC_BASE_URL": "https://tokenhub-intl.tencentcloudmaas.com",
+    "ANTHROPIC_AUTH_TOKEN": "YOUR_TENCENT_TOKENHUB_API_KEY",
+    "ANTHROPIC_MODEL": "hy3",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "hy3",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "hy3",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "hy3",
+    "CLAUDE_CODE_SUBAGENT_MODEL": "hy3",
+    "ENABLE_TOOL_SEARCH": false
+  },
+  "mcpServers": {
+    "firecrawl": {
+      "command": "npx",
+      "args": ["-y", "firecrawl-mcp"],
+      "env": {
+        "FIRECRAWL_API_KEY": "YOUR_FIRECRAWL_API_KEY"
+      }
+    }
+  }
+}
