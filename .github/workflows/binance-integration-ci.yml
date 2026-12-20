@@ -1,0 +1,163 @@
+name: Binance Integration CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'binance-trading/**'
+      - '.github/workflows/binance-integration-ci.yml'
+  pull_request:
+    paths:
+      - 'binance-trading/**'
+      - '.github/workflows/binance-integration-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Binance integration lint & tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: binance-trading
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: binance-trading/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Syntax check
+        run: |
+          find src scripts -name '*.js' -print0 | xargs -0 -n1 node --check
+          npm test
+
+      - name: Validate configuration and Binance client (dry run)
+        env:
+          BINANCE_API_KEY: ${{ secrets.BINANCE_API_KEY }}
+          BINANCE_API_SECRET: ${{ secrets.BINANCE_API_SECRET }}
+        run: |
+          node -e "
+            const config = require('./src/config/config');
+            console.log('Mode:', config.mode);
+            console.log('Testnet URL:', config.binance.baseUrl);
+            console.log('Allowed pairs:', config.tradeLimits.allowedPairs.length);
+            console.log('Conversion pairs:', config.conversionPairs.length);
+            console.log('Features:', Object.keys(config.features).length);
+            console.log('Withdrawal enabled:', config.withdrawal.enabled);
+            if (config.withdrawal.enabled) throw new Error('Withdrawal must be disabled');
+            console.log('Configuration validated');
+          "
+          node -e "
+            const BinanceClient = require('./src/api/binance-client');
+            const client = new BinanceClient({
+              apiKey: process.env.BINANCE_API_KEY || 'test',
+              apiSecret: process.env.BINANCE_API_SECRET || 'test',
+              baseUrl: 'https://testnet.binance.vision'
+            });
+            console.log('Binance client instantiated successfully');
+            console.log('Is testnet:', client.isTestnet());
+          "
+
+      - name: Trade limits validation tests
+        run: |
+          node -e "
+            const TradeLimits = require('./src/core/trade-limits');
+            const limits = new TradeLimits();
+
+            const r1 = limits.validateTrade({ symbol: 'BTC/USDT', side: 'BUY', quantityUsdt: 100, orderType: 'MARKET' });
+            if (!r1.allowed) throw new Error('Test 1 failed: ' + r1.reason);
+            console.log('Test 1 passed: Order within limits allowed');
+
+            const maxSize = limits.limits.maxPositionSizeUsdt;
+            const r2 = limits.validateTrade({ symbol: 'BTC/USDT', side: 'BUY', quantityUsdt: maxSize + 1, orderType: 'MARKET' });
+            if (r2.allowed) throw new Error('Test 2 failed: Should reject oversized order');
+            console.log('Test 2 passed: Oversized order rejected (max=' + maxSize + ')');
+
+            const r2b = limits.validateTrade({ symbol: 'BTC/USDT', side: 'BUY', quantityUsdt: maxSize, orderType: 'MARKET' });
+            if (!r2b.allowed) throw new Error('Test 2b failed: Order at max should be allowed: ' + r2b.reason);
+            console.log('Test 2b passed: Order at max allowed');
+
+            const minSize = limits.limits.minOrderSizeUsdt;
+            const r3 = limits.validateTrade({ symbol: 'BTC/USDT', side: 'BUY', quantityUsdt: minSize - 1, orderType: 'MARKET' });
+            if (r3.allowed) throw new Error('Test 3 failed: Should reject undersized order');
+            console.log('Test 3 passed: Undersized order rejected (min=' + minSize + ')');
+
+            const r3b = limits.validateTrade({ symbol: 'BTC/USDT', side: 'BUY', quantityUsdt: minSize, orderType: 'MARKET' });
+            if (!r3b.allowed) throw new Error('Test 3b failed: Order at min should be allowed: ' + r3b.reason);
+            console.log('Test 3b passed: Order at min allowed');
+
+            const r4 = limits.validateTrade({ symbol: 'INVALID/PAIR', side: 'BUY', quantityUsdt: 100, orderType: 'MARKET' });
+            if (r4.allowed) throw new Error('Test 4 failed: Should reject disallowed pair');
+            console.log('Test 4 passed: Disallowed pair rejected');
+
+            limits.recordTradeResult({ pnlUsdt: -100 });
+            const status = limits.getStatus();
+            if (status.currentDailyLossUsdt !== 100) throw new Error('Test 5 failed: Daily loss not tracked');
+            console.log('Test 5 passed: Daily loss tracking works');
+
+            console.log('All trade limits tests passed');
+          "
+
+      - name: Feature toggle tests
+        run: |
+          node -e "
+            const FeatureToggle = require('./src/core/feature-toggle');
+            const ft = new FeatureToggle();
+
+            const s1 = ft.getState('botTrading');
+            if (s1.active !== false) throw new Error('Test 1 failed: Feature not requested should be inactive');
+            console.log('Test 1 passed: Not requested = inactive');
+
+            ft.setRequested('botTrading', true);
+            const s2 = ft.getState('botTrading');
+            if (s2.requested !== true) throw new Error('Test 2 failed: requested should be true');
+            if (s2.active !== false) throw new Error('Test 2 failed: active should be false until backend confirms');
+            console.log('Test 2 passed: Requested=true, active=false until backend confirms');
+
+            ft.setActive('botTrading', true, 'Spot trading verified');
+            const s3 = ft.getState('botTrading');
+            if (s3.active !== true) throw new Error('Test 3 failed: Backend should be able to activate');
+            console.log('Test 3 passed: Backend can activate feature');
+
+            const allStates = ft.getAllStates();
+            const featureNames = Object.keys(allStates);
+            if (featureNames.length < 5) throw new Error('Test 4 failed: Expected at least 5 features');
+            console.log('Test 4 passed: All', featureNames.length, 'features have states');
+
+            console.log('All feature toggle tests passed');
+          "
+
+      - name: Audit logging tests
+        run: |
+          mkdir -p logs
+          node -e "
+            const fs = require('fs');
+            const AuditLogger = require('./src/audit/audit-logger');
+            const testLogFile = './logs/test-audit.log';
+            const logger = new AuditLogger({ enabled: true, logFile: testLogFile, maxFileSizeMb: 10 });
+
+            logger.log('test_event', { test: true, value: 42 }).then(() => {
+              const entries = logger.readRecent(10);
+              if (entries.length === 0) throw new Error('Test 1 failed: No audit entries found');
+              if (entries[0].event !== 'test_event') throw new Error('Test 1 failed: Wrong event type');
+              console.log('Test 1 passed: Audit event logged and readable');
+
+              if (entries[0].withdrawal !== 'disabled') throw new Error('Test 2 failed: Withdrawal should be disabled');
+              console.log('Test 2 passed: Withdrawal disabled flag present');
+
+              fs.unlinkSync(testLogFile);
+              console.log('Test 3 passed: Cleanup complete');
+              console.log('All audit logging tests passed');
+            }).catch((err) => {
+              console.error(err);
+              process.exit(1);
+            });
+          "

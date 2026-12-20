@@ -1,0 +1,48 @@
+{
+  "project": "open-trade",
+  "github_organization": "hillstreet-org",
+  "domain": "hoopstreet.space",
+  "inventory_complete": false,
+  "create_missing_resources": false,
+  "domains": {
+    "public": "hoopstreet.space",
+    "app": "app.hoopstreet.space",
+    "api": "api.hoopstreet.space",
+    "optional": [
+      "mcp.hoopstreet.space",
+      "hooks.hoopstreet.space",
+      "docs.hoopstreet.space",
+      "status.hoopstreet.space"
+    ]
+  },
+  "desired_resource_names": {
+    "application": "open-trade-app",
+    "worker_if_needed": "open-trade-worker",
+    "r2_if_needed": "open-trade-os",
+    "kv_if_needed": "open-trade-wk",
+    "d1": "open-trade-db",
+    "artifact_label_if_supported": "open-trade-af"
+  },
+  "backups": {
+    "proposed_bucket": "master-backups-os",
+    "project_prefix": "open-trade-os/",
+    "enabled": false,
+    "dry_run": true,
+    "retention_days": null,
+    "minimum_verified_copies": 2
+  },
+  "cost_policy": {
+    "free_first": true,
+    "new_paid_products_allowed": false,
+    "storage_database_kv_require_explicit_budget": true,
+    "automatic_subscription_cancellation": false
+  },
+  "cleanup": {
+    "enabled": false,
+    "require_restore_test": true,
+    "require_dependency_audit": true,
+    "require_cutover_validation": true,
+    "require_explicit_deletion_approval": true
+  },
+  "note": "Desired names, not claims that these resources exist. Reconcile with live IDs before any creation or rename."
+}

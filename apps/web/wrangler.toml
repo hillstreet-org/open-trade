@@ -1,0 +1,16 @@
+# Cloudflare Pages configuration for the Open Trade frontend.
+#
+# This file is read by `wrangler pages deploy` and by the Pages Git integration.
+# The frontend is a static Next.js export served from the edge; it talks to the
+# Railway-hosted API over HTTPS.
+
+name = "open-trade-web"
+compatibility_date = "2026-11-01"
+pages_build_output_dir = "./out"
+
+# The API origin is injected at build time as NEXT_PUBLIC_API_URL.
+# Set it in the Pages project's environment variables (Production and Preview),
+# not here — it differs per environment.
+
+[vars]
+NEXT_PUBLIC_APP_NAME = "Open Trade"

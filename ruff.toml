@@ -1,0 +1,28 @@
+# Ruff configuration.
+#
+# Until now the repository had no ruff config, so the lint gate silently
+# depended on whatever ruff version the runner happened to install: newer
+# releases widen the default rule set and start failing code that was
+# previously clean. That makes "the lint check passed" meaningless.
+#
+# This file pins the rule set and the line length the codebase is actually
+# written to (100 columns), so `ruff check` gives the same answer on every
+# machine and in CI.
+
+line-length = 100
+target-version = "py311"
+
+[lint]
+# Pyflakes undecided imports/undefined names, plus the pycodestyle error and
+# warning rules that catch real breakage. Stylistic families (import sorting,
+# pyupgrade, bugbear pedantry) are deliberately not enforced: they are not
+# correctness rules and enforcing them here would rewrite a large amount of
+# untouched, working code.
+select = ["E4", "E7", "E9", "F"]
+
+[lint.per-file-ignores]
+# Migrations are generated/reviewed artifacts; their import layout is
+# dictated by Alembic's template.
+"database/migrations/versions/*" = ["F401"]
+# Test modules routinely import fixtures for their side effects.
+"**/tests/**" = ["F401"]
