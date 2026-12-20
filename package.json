@@ -1,0 +1,13 @@
+{
+  "name": "open-trade",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Open trade platform",
+  "scripts": {
+    "dev": "echo 'start dev servers'",
+    "setup": "echo 'run setup script'"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

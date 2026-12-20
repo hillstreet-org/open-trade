@@ -1,0 +1,6 @@
+{
+  "portVars": [
+    "API_PORT",
+    "FRONTEND_PORT"
+  ]
+}
