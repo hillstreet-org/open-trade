@@ -35,12 +35,14 @@ COPY agents /app/agents
 COPY apps/api /app/apps/api
 COPY database /app/database
 COPY alembic.ini /app/alembic.ini
+COPY apps/api/requirements-otel.txt /app/requirements-otel.txt
 
 RUN pip install --no-cache-dir \
         -e /app/packages/market_data \
         -e /app/packages/simulation \
         -e /app/agents \
-        -e /app/apps/api
+        -e /app/apps/api \
+        -r /app/requirements-otel.txt
 
 # --- runtime ----------------------------------------------------------------
 RUN useradd --create-home --uid 10001 appuser \
@@ -71,5 +73,5 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
 
 # Migrations run from /app where alembic.ini lives; uvicorn then imports the
 # app from PYTHONPATH. Both resolve the same database URL.
-CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+CMD ["sh", "-c", "alembic upgrade head && exec opentelemetry-instrument uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
