@@ -1,10 +1,9 @@
 import { WorkflowEntrypoint } from "cloudflare:workers";
-import { assertCmcSuccess, deriveHealthStatus, mergeListingsWithQuotes, normalizeTopTen, shouldSkipIngest } from "./market.js";
+import { assertCmcSuccess, deriveHealthStatus, normalizeTopTen, shouldSkipIngest } from "./market.js";
 import { verifyGitHubActionsOidcToken } from "./auth.js";
 
 const CMC_LISTINGS_URL = "https://pro-api.coinmarketcap.com/public-api/v3/cryptocurrency/listings/latest?start=1&limit=10&convert=USD";
-const CMC_SIMPLE_PRICE_URL = "https://pro-api.coinmarketcap.com/public-api/v2/simple/price";
-const SOURCE = "coinmarketcap-keyless";
+const SOURCE = "coinmarketcap-public-listings";
 const MAX_HISTORY = 500;
 const GITHUB_REPOSITORY = "hillstreet-org/open-trade";
 const GITHUB_OWNER = "hillstreet-org";
@@ -18,22 +17,19 @@ const headers = {
 function json(data, status = 200) { return new Response(JSON.stringify(data), { status, headers }); }
 
 async function fetchTopTen() {
-  const listingsResponse = await fetch(CMC_LISTINGS_URL, { headers: { accept: "application/json" }, cf: { cacheTtl: 0, cacheEverything: false } });
-  if (!listingsResponse.ok) throw new Error(`CMC_LISTINGS_HTTP_${listingsResponse.status}`);
-  const listingsPayload = await listingsResponse.json();
-  assertCmcSuccess(listingsPayload?.status);
-  if (!Array.isArray(listingsPayload?.data) || listingsPayload.data.length !== 10) throw new Error("CMC_TOP10_INCOMPLETE");
-  const symbols = listingsPayload.data.map((asset) => String(asset.symbol || "").toUpperCase());
-  if (symbols.some((symbol) => !symbol)) throw new Error("CMC_TOP10_SYMBOL_MISSING");
-  const priceUrl = new URL(CMC_SIMPLE_PRICE_URL);
-  priceUrl.searchParams.set("symbol", symbols.join(","));
-  priceUrl.searchParams.set("convert", "USD");
-  const priceResponse = await fetch(priceUrl.toString(), { headers: { accept: "application/json" }, cf: { cacheTtl: 0, cacheEverything: false } });
-  if (!priceResponse.ok) throw new Error(`CMC_SIMPLE_PRICE_HTTP_${priceResponse.status}`);
-  const pricePayload = await priceResponse.json();
-  assertCmcSuccess(pricePayload?.status);
+  const response = await fetch(CMC_LISTINGS_URL, {
+    headers: { accept: "application/json" },
+    cf: { cacheTtl: 0, cacheEverything: false },
+  });
+  if (!response.ok) throw new Error(`CMC_LISTINGS_HTTP_${response.status}`);
+  const payload = await response.json();
+  assertCmcSuccess(payload?.status);
+  if (!Array.isArray(payload?.data) || payload.data.length !== 10) throw new Error("CMC_TOP10_INCOMPLETE");
   const observedAt = new Date().toISOString();
-  return normalizeTopTen(mergeListingsWithQuotes(listingsPayload.data, pricePayload.data), observedAt);
+  // The listings response already contains quote.USD. Do not call the separate
+  // keyless simple-price endpoint: its symbol-keyed response omitted BTC in the
+  // previous production attempt, despite the listings response being valid.
+  return normalizeTopTen(payload.data, observedAt);
 }
 
 async function persistSnapshot(db, rows) {
@@ -49,7 +45,7 @@ async function persistSnapshot(db, rows) {
     statements.push(db.prepare(`DELETE FROM monitor_runs WHERE julianday(observed_at) < julianday('now', '-30 days')`));
   }
   await db.batch(statements);
-  return { ok: true, asset_count: rows.length, observed_at: rows[0].observed_at };
+  return { ok: true, asset_count: rows.length, observed_at: rows[0].observed_at, source: SOURCE };
 }
 
 async function recordFailure(db, error) {
@@ -121,7 +117,7 @@ async function handleRequest(request, env) {
     const result = await env.DB.prepare(`SELECT status, observed_at, asset_count, error FROM monitor_runs ORDER BY observed_at DESC LIMIT ?`).bind(limit).all();
     return json({ count: result.results?.length || 0, read_only: true, runs: result.results || [] });
   }
-  if (url.pathname === "/api/v1/paper-mode") return json({ mode: "paper", live_execution: false, exchange_credentials_used: false, note: "The existing Open Trade simulation engine remains separate; this Worker only supplies read-only market data." });
+  if (url.pathname === "/api/v1/paper-mode") return json({ mode: "read-only", live_execution: false, exchange_credentials_used: false, note: "This Worker supplies public market data only. It does not place orders, simulate account activity, or connect to wallets." });
   return json({ error: "not_found" }, 404);
 }
 
