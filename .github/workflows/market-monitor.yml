@@ -1,9 +1,6 @@
 name: Open Trade market monitor
 
 on:
-  push:
-    branches:
-      - feat/cloudflare-top10-monitor-20261228
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
