@@ -1,9 +1,10 @@
 import { WorkflowEntrypoint } from "cloudflare:workers";
-import { assertCmcSuccess, deriveHealthStatus, normalizeTopTen, shouldSkipIngest } from "./market.js";
+import { assertCmcSuccess, deriveHealthStatus, mergeListingsWithQuotes, normalizeTopTen, shouldSkipIngest } from "./market.js";
 import { verifyGitHubActionsOidcToken } from "./auth.js";
 
 const CMC_LISTINGS_URL =
   "https://pro-api.coinmarketcap.com/public-api/v3/cryptocurrency/listings/latest?start=1&limit=10&convert=USD";
+const CMC_SIMPLE_PRICE_URL = "https://pro-api.coinmarketcap.com/public-api/v2/simple/price";
 const SOURCE = "coinmarketcap-keyless";
 const MAX_HISTORY = 500;
 const GITHUB_REPOSITORY = "hillstreet-org/open-trade";
@@ -27,15 +28,35 @@ function json(data, status = 200) {
 }
 
 async function fetchTopTen() {
-  const response = await fetch(CMC_LISTINGS_URL, {
+  const listingsResponse = await fetch(CMC_LISTINGS_URL, {
     headers: { accept: "application/json" },
     cf: { cacheTtl: 0, cacheEverything: false },
   });
-  if (!response.ok) throw new Error(`CMC_HTTP_${response.status}`);
+  if (!listingsResponse.ok) throw new Error(`CMC_LISTINGS_HTTP_${listingsResponse.status}`);
 
-  const payload = await response.json();
-  assertCmcSuccess(payload?.status);
-  return normalizeTopTen(payload.data, new Date().toISOString());
+  const listingsPayload = await listingsResponse.json();
+  assertCmcSuccess(listingsPayload?.status);
+  if (!Array.isArray(listingsPayload?.data) || listingsPayload.data.length !== 10) {
+    throw new Error("CMC_TOP10_INCOMPLETE");
+  }
+
+  const symbols = listingsPayload.data.map((asset) => String(asset.symbol || "").toUpperCase());
+  if (symbols.some((symbol) => !symbol)) throw new Error("CMC_TOP10_SYMBOL_MISSING");
+  const priceUrl = new URL(CMC_SIMPLE_PRICE_URL);
+  priceUrl.searchParams.set("symbol", symbols.join(","));
+  priceUrl.searchParams.set("convert", "USD");
+
+  const priceResponse = await fetch(priceUrl.toString(), {
+    headers: { accept: "application/json" },
+    cf: { cacheTtl: 0, cacheEverything: false },
+  });
+  if (!priceResponse.ok) throw new Error(`CMC_SIMPLE_PRICE_HTTP_${priceResponse.status}`);
+
+  const pricePayload = await priceResponse.json();
+  assertCmcSuccess(pricePayload?.status);
+  const observedAt = new Date().toISOString();
+  const merged = mergeListingsWithQuotes(listingsPayload.data, pricePayload.data);
+  return normalizeTopTen(merged, observedAt);
 }
 
 async function persistSnapshot(db, rows) {
@@ -76,7 +97,6 @@ async function persistSnapshot(db, rows) {
     ).bind(crypto.randomUUID(), rows[0].observed_at, rows.length),
   );
 
-  // Keep bounded history once per UTC day to avoid repeated full-table scans.
   const now = new Date();
   if (now.getUTCHours() === 0 && now.getUTCMinutes() < 15) {
     statements.push(
