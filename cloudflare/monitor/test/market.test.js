@@ -72,3 +72,16 @@ test("rejects non-zero CoinMarketCap API status", async () => {
   const { assertCmcSuccess } = await import("../market.js");
   assert.throws(() => assertCmcSuccess({ error_code: 100 }), /CMC_API_100/);
 });
+
+
+test("skips a duplicate ingest inside the cooldown window", async () => {
+  const { shouldSkipIngest } = await import("../market.js");
+  const now = Date.parse("2026-12-28T12:15:00.000Z");
+  assert.equal(shouldSkipIngest({ observed_at: "2026-12-28T12:10:00.000Z" }, now), true);
+});
+
+test("allows ingest after the cooldown window", async () => {
+  const { shouldSkipIngest } = await import("../market.js");
+  const now = Date.parse("2026-12-28T12:15:00.000Z");
+  assert.equal(shouldSkipIngest({ observed_at: "2026-12-28T12:00:00.000Z" }, now), false);
+});
