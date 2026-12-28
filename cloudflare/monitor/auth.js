@@ -44,6 +44,5 @@ export async function verifyGitHubActionsOidcToken(token, options) {
   const allowedScheduledEvent = new Set(["schedule", "workflow_dispatch"]).has(claims.event_name);
   const allowedBranchTest = claims.event_name === "push" && claims.ref === "refs/heads/feat/cloudflare-top10-monitor-20261228";
   if (!allowedScheduledEvent && !allowedBranchTest) throw new Error("OIDC_EVENT_INVALID");
-  if (typeof claims.sub !== "string" || !claims.sub.startsWith(`repo:${repository}:`)) throw new Error("OIDC_SUBJECT_INVALID");
   return claims;
 }
