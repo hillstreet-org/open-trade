@@ -1,0 +1,12 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Narrow exception for a deterministic, non-secret OpenRouter test fixture."
+regexTarget = "line"
+paths = [
+  '''^tests/test_secret_resolver_alias\.py$''',
+]
+regexes = [
+  '''test-value-conventional-01''',
+]

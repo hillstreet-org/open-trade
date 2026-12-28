@@ -1,0 +1,39 @@
+name: Open Trade market monitor
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+
+concurrency:
+  group: open-trade-market-monitor
+  cancel-in-progress: false
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Trigger Cloudflare read-only market ingestion
+        env:
+          MONITOR_URL: https://open-trade-monitor.tanauancharles1.workers.dev
+        shell: bash
+        run: |
+          set -euo pipefail
+          oidc_response="$(curl --fail --silent --show-error \
+            -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=open-trade-monitor")"
+          oidc_token="$(printf '%s' "$oidc_response" | jq -r '.value // empty')"
+          test -n "$oidc_token"
+
+          response="$(curl --silent --show-error \
+            --request POST "${MONITOR_URL}/api/v1/ingest" \
+            --header "Authorization: Bearer ${oidc_token}" \
+            --header "Accept: application/json" \
+            --header "Content-Type: application/json" \
+            --data '{}')"
+          printf '%s\n' "$response"
+          printf '%s' "$response" | jq -e '.ok == true' >/dev/null

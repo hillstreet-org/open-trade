@@ -1,0 +1,9 @@
+name = "open-trade-monitor"
+main = "worker.js"
+compatibility_date = "2026-12-28"
+previews = {}
+
+[[d1_databases]]
+binding = "DB"
+database_name = "open-trade-db"
+database_id = "35828bcc-08e2-493a-a131-f0e993aefdb8"

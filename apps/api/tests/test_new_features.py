@@ -118,7 +118,7 @@ def test_provider_catalog_lists_four_types(client):
     res = client.get("/api/v1/ai-providers/catalog", headers=headers)
     assert res.status_code == 200
     providers = {row["provider"] for row in res.json()}
-    assert providers == {"openai", "anthropic", "openrouter", "openai_compatible"}
+    assert providers == {"openai", "anthropic", "openrouter", "openai_compatible", "nvidia"}
 
 
 def test_create_provider_returns_masked_key_only(client, db_engine):
