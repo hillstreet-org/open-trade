@@ -1,6 +1,6 @@
 # Open Trade Cloudflare Market Monitor
 
-An isolated Cloudflare Worker + D1 market-data service for the current top 10 crypto assets by market capitalization. It collects CoinMarketCap's public listings endpoint every 15 minutes, validates the response, and stores snapshots in the existing `open-trade-db` database. The migration adds only `monitor_*` tables; it does not alter existing Open Trade tables, Binance integrations, credentials, or production Workers.
+An isolated Cloudflare Worker + D1 market-data service for the current top 10 crypto assets by market capitalization. It collects CoinMarketCap's public top-10 listings and simple-price endpoints every 15 minutes, validates both responses, and stores snapshots in the existing `open-trade-db` database. The migration adds only `monitor_*` tables; it does not alter existing Open Trade tables, Binance integrations, credentials, or production Workers.
 
 ## Runtime and scheduling
 
@@ -27,7 +27,7 @@ The Worker rejects other non-GET methods. It does not use exchange API keys, wal
 - Top 10 is recalculated by CoinMarketCap market-cap rank on each successful poll.
 - Poll interval: 15 minutes (96 scheduled attempts/day).
 - Snapshot retention: 90 days; run-audit retention: 30 days.
-- CMC keyless API rate-limit responses are recorded as degraded runs; no rapid retry loop is used.
+- CMC keyless API rate-limit or missing-price responses are recorded as degraded runs; no rapid retry loop is used. The listings response supplies the dynamic top-10 universe, while the public simple-price response supplies the USD quotes.
 - The public API exposes only public market data and collection status.
 
 ## Deploy and validate
