@@ -1,9 +1,6 @@
 name: Open Trade market monitor
 
 on:
-  push:
-    branches:
-      - feat/cloudflare-top10-monitor-20261228
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
@@ -32,7 +29,7 @@ jobs:
           oidc_token="$(printf '%s' "$oidc_response" | jq -r '.value // empty')"
           test -n "$oidc_token"
 
-          response="$(curl --fail --silent --show-error \
+          response="$(curl --silent --show-error \
             --request POST "${MONITOR_URL}/api/v1/ingest" \
             --header "Authorization: Bearer ${oidc_token}" \
             --header "Accept: application/json" \
