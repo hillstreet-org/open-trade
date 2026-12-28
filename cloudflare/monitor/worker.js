@@ -1,5 +1,5 @@
 import { WorkflowEntrypoint } from "cloudflare:workers";
-import { deriveHealthStatus, normalizeTopTen } from "./market.js";
+import { assertCmcSuccess, deriveHealthStatus, normalizeTopTen } from "./market.js";
 
 const CMC_LISTINGS_URL =
   "https://pro-api.coinmarketcap.com/public-api/v3/cryptocurrency/listings/latest?start=1&limit=10&convert=USD";
@@ -28,10 +28,7 @@ async function fetchTopTen() {
   if (!response.ok) throw new Error(`CMC_HTTP_${response.status}`);
 
   const payload = await response.json();
-  const apiError = payload?.status?.error_code;
-  if (apiError !== 0) {
-    throw new Error(`CMC_API_${apiError ?? "UNKNOWN"}`);
-  }
+  assertCmcSuccess(payload?.status);
   return normalizeTopTen(payload.data, new Date().toISOString());
 }
 
