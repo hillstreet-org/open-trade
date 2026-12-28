@@ -59,3 +59,28 @@ export function shouldSkipIngest(lastRun, now = Date.now(), minimumIntervalMs = 
   const previous = Date.parse(lastRun.observed_at);
   return Number.isFinite(previous) && now - previous < minimumIntervalMs;
 }
+
+export function mergeListingsWithQuotes(listings, priceData) {
+  if (!Array.isArray(listings) || listings.length !== 10) {
+    throw new Error("CMC_TOP10_INCOMPLETE");
+  }
+
+  const entries = Array.isArray(priceData)
+    ? priceData.map((item) => [item?.symbol, item])
+    : Object.entries(priceData || {});
+  const quoteBySymbol = new Map();
+
+  for (const [key, value] of entries) {
+    const symbol = String(value?.symbol || key || "").toUpperCase();
+    const quote = value?.quote?.USD || value?.USD || value?.quote?.usd ||
+      (value?.price !== undefined ? value : null);
+    if (symbol && quote) quoteBySymbol.set(symbol, quote);
+  }
+
+  return listings.map((asset) => {
+    const symbol = String(asset?.symbol || "").toUpperCase();
+    const quote = quoteBySymbol.get(symbol);
+    if (!quote) throw new Error(`CMC_PRICE_MISSING_${symbol || "UNKNOWN"}`);
+    return { ...asset, quote: { USD: quote } };
+  });
+}
