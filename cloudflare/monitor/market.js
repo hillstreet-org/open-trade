@@ -1,0 +1,48 @@
+function finiteOrNull(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+export function normalizeTopTen(data, observedAt) {
+  if (!Array.isArray(data) || data.length !== 10) {
+    throw new Error("CMC_TOP10_INCOMPLETE");
+  }
+
+  const rows = data.map((asset) => {
+    const quote = asset?.quote?.USD;
+    const price = finiteOrNull(quote?.price);
+    const id = Number(asset?.id);
+    const rank = Number(asset?.cmc_rank);
+    if (!Number.isInteger(id) || id < 1 || !Number.isInteger(rank) || rank < 1) {
+      throw new Error("CMC_ASSET_ID_OR_RANK_INVALID");
+    }
+    if (!asset?.symbol || !asset?.name || price === null || price <= 0) {
+      throw new Error(`CMC_ASSET_DATA_INVALID_${id}`);
+    }
+    return {
+      cmc_id: id,
+      symbol: String(asset.symbol).toUpperCase(),
+      name: String(asset.name),
+      slug: String(asset.slug || ""),
+      cmc_rank: rank,
+      price_usd: price,
+      market_cap_usd: finiteOrNull(quote?.market_cap),
+      volume_24h_usd: finiteOrNull(quote?.volume_24h),
+      percent_change_1h: finiteOrNull(quote?.percent_change_1h),
+      percent_change_24h: finiteOrNull(quote?.percent_change_24h),
+      percent_change_7d: finiteOrNull(quote?.percent_change_7d),
+      last_updated: quote?.last_updated || asset?.last_updated || observedAt,
+      observed_at: observedAt,
+    };
+  });
+
+  const ids = new Set(rows.map((row) => row.cmc_id));
+  if (ids.size !== 10) throw new Error("CMC_TOP10_DUPLICATE_IDS");
+  return rows;
+}
+
+export function deriveHealthStatus(lastRun) {
+  if (!lastRun) return "starting";
+  return lastRun.status === "ok" ? "ok" : "degraded";
+}
