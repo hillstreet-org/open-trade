@@ -1,10 +1,16 @@
 import { WorkflowEntrypoint } from "cloudflare:workers";
-import { assertCmcSuccess, deriveHealthStatus, normalizeTopTen } from "./market.js";
+import { assertCmcSuccess, deriveHealthStatus, normalizeTopTen, shouldSkipIngest } from "./market.js";
+import { verifyGitHubActionsOidcToken } from "./auth.js";
 
 const CMC_LISTINGS_URL =
   "https://pro-api.coinmarketcap.com/public-api/v3/cryptocurrency/listings/latest?start=1&limit=10&convert=USD";
 const SOURCE = "coinmarketcap-keyless";
 const MAX_HISTORY = 500;
+const GITHUB_REPOSITORY = "hillstreet-org/open-trade";
+const GITHUB_REPOSITORY_ID = "1460415616";
+const GITHUB_OWNER = "hillstreet-org";
+const GITHUB_OWNER_ID = "362638706";
+const GITHUB_WORKFLOW_FILE = ".github/workflows/market-monitor.yml";
 
 const headers = {
   "content-type": "application/json; charset=utf-8",
@@ -134,11 +140,49 @@ async function getLatest(db) {
   return result.results || [];
 }
 
+async function triggerIngest(request, env) {
+  const authorization = request.headers.get("Authorization") || "";
+  const token = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+  if (!token) return json({ error: "unauthorized" }, 401);
+
+  try {
+    await verifyGitHubActionsOidcToken(token, {
+      audience: "open-trade-monitor",
+      repository: GITHUB_REPOSITORY,
+      repositoryId: GITHUB_REPOSITORY_ID,
+      owner: GITHUB_OWNER,
+      ownerId: GITHUB_OWNER_ID,
+      workflowFile: GITHUB_WORKFLOW_FILE,
+    });
+  } catch (_error) {
+    return json({ error: "unauthorized" }, 401);
+  }
+
+  const lastRun = await env.DB.prepare(
+    `SELECT status, observed_at, asset_count, error
+     FROM monitor_runs ORDER BY observed_at DESC LIMIT 1`,
+  ).first();
+  if (shouldSkipIngest(lastRun)) {
+    return json({ ok: true, skipped: true, reason: "cooldown", last_run: lastRun }, 202);
+  }
+
+  try {
+    const rows = await fetchTopTen();
+    return json(await persistSnapshot(env.DB, rows));
+  } catch (error) {
+    await recordFailure(env.DB, error);
+    return json({ ok: false, status: "degraded", reason: "market_data_provider_unavailable" }, 502);
+  }
+}
+
 async function handleRequest(request, env) {
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
+  const url = new URL(request.url);
+  if (request.method === "POST" && url.pathname === "/api/v1/ingest") {
+    return triggerIngest(request, env);
+  }
   if (request.method !== "GET") return json({ error: "method_not_allowed", read_only: true }, 405);
 
-  const url = new URL(request.url);
   if (url.pathname === "/" || url.pathname === "/health") {
     const last = await env.DB.prepare(
       `SELECT status, observed_at, asset_count, error
