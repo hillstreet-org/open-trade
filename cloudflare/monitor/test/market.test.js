@@ -1,0 +1,63 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { normalizeTopTen } from "../market.js";
+
+const observedAt = "2026-12-28T12:00:00.000Z";
+
+function asset(id, rank, symbol, price) {
+  return {
+    id,
+    cmc_rank: rank,
+    symbol,
+    name: `Asset ${symbol}`,
+    slug: symbol.toLowerCase(),
+    quote: {
+      USD: {
+        price,
+        market_cap: 1000000,
+        volume_24h: 25000,
+        percent_change_1h: 0.2,
+        percent_change_24h: -1.1,
+        percent_change_7d: 2.5,
+        last_updated: observedAt,
+      },
+    },
+  };
+}
+
+const tenAssets = Array.from({ length: 10 }, (_, i) => asset(i + 1, i + 1, `T${i + 1}`, i + 10));
+
+test("normalizes exactly ten valid ranked assets into USD snapshots", () => {
+  const rows = normalizeTopTen(tenAssets, observedAt);
+  assert.equal(rows.length, 10);
+  assert.equal(rows[0].cmc_id, 1);
+  assert.equal(rows[0].symbol, "T1");
+  assert.equal(rows[0].price_usd, 10);
+  assert.equal(rows[0].observed_at, observedAt);
+});
+
+test("rejects an incomplete top-ten response", () => {
+  assert.throws(() => normalizeTopTen(tenAssets.slice(0, 9), observedAt), /INCOMPLETE/);
+});
+
+test("rejects duplicate CoinMarketCap IDs", () => {
+  const duplicate = [...tenAssets];
+  duplicate[9] = asset(1, 10, "DUP", 19);
+  assert.throws(() => normalizeTopTen(duplicate, observedAt), /DUPLICATE/);
+});
+
+test("rejects zero or invalid prices", () => {
+  const invalid = [...tenAssets];
+  invalid[0] = asset(1, 1, "BAD", 0);
+  assert.throws(() => normalizeTopTen(invalid, observedAt), /DATA_INVALID/);
+});
+
+test("reports degraded health when the most recent collection failed", async () => {
+  const { deriveHealthStatus } = await import("../market.js");
+  assert.equal(deriveHealthStatus({ status: "degraded" }), "degraded");
+});
+
+test("reports starting health before the first collection", async () => {
+  const { deriveHealthStatus } = await import("../market.js");
+  assert.equal(deriveHealthStatus(null), "starting");
+});
