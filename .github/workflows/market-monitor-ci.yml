@@ -1,0 +1,28 @@
+name: Open Trade market monitor CI
+
+on:
+  push:
+    branches:
+      - feat/cloudflare-top10-monitor-20261228
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "cloudflare/monitor/**"
+      - ".github/workflows/market-monitor-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run monitor tests
+        working-directory: cloudflare/monitor
+        run: node --test
