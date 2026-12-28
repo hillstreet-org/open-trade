@@ -109,3 +109,34 @@ test("rejects a token signed by a key not in GitHub's JWKS", async () => {
     /SIGNATURE_/,
   );
 });
+
+
+test("accepts push-triggered validation only from the dedicated feature branch", async () => {
+  const f = await fixture({
+    event_name: "push",
+    ref: "refs/heads/feat/cloudflare-top10-monitor-20261228",
+    workflow_ref: `${REPOSITORY}/${WORKFLOW_FILE}@refs/heads/feat/cloudflare-top10-monitor-20261228`,
+    sub: `repo:${REPOSITORY}:ref:refs/heads/feat/cloudflare-top10-monitor-20261228`,
+  });
+  const claims = await verifyGitHubActionsOidcToken(f.token, {
+    audience: "open-trade-monitor", repository: REPOSITORY, repositoryId: "1460415616",
+    owner: "hillstreet-org", ownerId: "362638706", workflowFile: WORKFLOW_FILE,
+    now: NOW, fetcher: f.fetcher, cryptoProvider: webcrypto,
+  });
+  assert.equal(claims.event_name, "push");
+});
+
+test("rejects push-triggered validation from other branches", async () => {
+  const f = await fixture({
+    event_name: "push",
+    ref: "refs/heads/main",
+  });
+  await assert.rejects(
+    verifyGitHubActionsOidcToken(f.token, {
+      audience: "open-trade-monitor", repository: REPOSITORY, repositoryId: "1460415616",
+      owner: "hillstreet-org", ownerId: "362638706", workflowFile: WORKFLOW_FILE,
+      now: NOW, fetcher: f.fetcher, cryptoProvider: webcrypto,
+    }),
+    /EVENT_INVALID/,
+  );
+});
