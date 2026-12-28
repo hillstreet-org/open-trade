@@ -61,3 +61,14 @@ test("reports starting health before the first collection", async () => {
   const { deriveHealthStatus } = await import("../market.js");
   assert.equal(deriveHealthStatus(null), "starting");
 });
+
+test("accepts CoinMarketCap success code as a number or string", async () => {
+  const { assertCmcSuccess } = await import("../market.js");
+  assert.doesNotThrow(() => assertCmcSuccess({ error_code: 0 }));
+  assert.doesNotThrow(() => assertCmcSuccess({ error_code: "0" }));
+});
+
+test("rejects non-zero CoinMarketCap API status", async () => {
+  const { assertCmcSuccess } = await import("../market.js");
+  assert.throws(() => assertCmcSuccess({ error_code: 100 }), /CMC_API_100/);
+});
