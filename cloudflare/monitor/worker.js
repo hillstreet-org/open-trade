@@ -1,8 +1,7 @@
 import { WorkflowEntrypoint } from "cloudflare:workers";
-import { assertCmcSuccess, deriveHealthStatus, normalizeTopTen, shouldSkipIngest } from "./market.js";
+import { deriveHealthStatus, fetchCmcTopTen, shouldSkipIngest } from "./market.js";
 import { verifyGitHubActionsOidcToken } from "./auth.js";
 
-const CMC_LISTINGS_URL = "https://pro-api.coinmarketcap.com/public-api/v3/cryptocurrency/listings/latest?start=1&limit=10&convert=USD";
 const SOURCE = "coinmarketcap-public-listings";
 const MAX_HISTORY = 500;
 const GITHUB_REPOSITORY = "hillstreet-org/open-trade";
@@ -17,19 +16,9 @@ const headers = {
 function json(data, status = 200) { return new Response(JSON.stringify(data), { status, headers }); }
 
 async function fetchTopTen() {
-  const response = await fetch(CMC_LISTINGS_URL, {
-    headers: { accept: "application/json" },
-    cf: { cacheTtl: 0, cacheEverything: false },
-  });
-  if (!response.ok) throw new Error(`CMC_LISTINGS_HTTP_${response.status}`);
-  const payload = await response.json();
-  assertCmcSuccess(payload?.status);
-  if (!Array.isArray(payload?.data) || payload.data.length !== 10) throw new Error("CMC_TOP10_INCOMPLETE");
-  const observedAt = new Date().toISOString();
-  // The listings response already contains quote.USD. Do not call the separate
-  // keyless simple-price endpoint: its symbol-keyed response omitted BTC in the
-  // previous production attempt, despite the listings response being valid.
-  return normalizeTopTen(payload.data, observedAt);
+  // Use the USD quote embedded in the listings response. The separate keyless
+  // simple-price endpoint omitted BTC in the previous production attempt.
+  return fetchCmcTopTen();
 }
 
 async function persistSnapshot(db, rows) {
