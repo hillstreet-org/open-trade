@@ -46,3 +46,10 @@ export function deriveHealthStatus(lastRun) {
   if (!lastRun) return "starting";
   return lastRun.status === "ok" ? "ok" : "degraded";
 }
+
+export function assertCmcSuccess(status) {
+  const code = Number(status?.error_code);
+  if (!Number.isFinite(code) || code !== 0) {
+    throw new Error(`CMC_API_${status?.error_code ?? "UNKNOWN"}`);
+  }
+}
