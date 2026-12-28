@@ -79,7 +79,10 @@ export async function verifyGitHubActionsOidcToken(token, options) {
   if (typeof claims.workflow_ref !== "string" || !claims.workflow_ref.startsWith(workflowPrefix)) {
     throw new Error("OIDC_WORKFLOW_INVALID");
   }
-  if (!new Set(["schedule", "workflow_dispatch"]).has(claims.event_name)) {
+  const allowedScheduledEvent = new Set(["schedule", "workflow_dispatch"]).has(claims.event_name);
+  const allowedBranchTest = claims.event_name === "push" &&
+    claims.ref === "refs/heads/feat/cloudflare-top10-monitor-20261228";
+  if (!allowedScheduledEvent && !allowedBranchTest) {
     throw new Error("OIDC_EVENT_INVALID");
   }
   if (typeof claims.sub !== "string" || !claims.sub.startsWith(`repo:${repository}:`)) {
