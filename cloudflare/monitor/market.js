@@ -53,3 +53,9 @@ export function assertCmcSuccess(status) {
     throw new Error(`CMC_API_${status?.error_code ?? "UNKNOWN"}`);
   }
 }
+
+export function shouldSkipIngest(lastRun, now = Date.now(), minimumIntervalMs = 10 * 60 * 1000) {
+  if (!lastRun?.observed_at) return false;
+  const previous = Date.parse(lastRun.observed_at);
+  return Number.isFinite(previous) && now - previous < minimumIntervalMs;
+}
