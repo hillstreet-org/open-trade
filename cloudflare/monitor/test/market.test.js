@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeTopTen } from "../market.js";
+import { mergeListingsWithQuotes, normalizeTopTen } from "../market.js";
 
 const observedAt = "2026-12-28T12:00:00.000Z";
 
@@ -84,4 +84,32 @@ test("allows ingest after the cooldown window", async () => {
   const { shouldSkipIngest } = await import("../market.js");
   const now = Date.parse("2026-12-28T12:15:00.000Z");
   assert.equal(shouldSkipIngest({ observed_at: "2026-12-28T12:00:00.000Z" }, now), false);
+});
+
+
+test("merges symbol-keyed public simple-price quotes into top-ten listings", () => {
+  const listings = tenAssets;
+  const prices = Object.fromEntries(listings.map((item) => [item.symbol, {
+    symbol: item.symbol,
+    price: item.quote.USD.price,
+    last_updated: observedAt,
+  }]));
+  const merged = mergeListingsWithQuotes(listings, prices);
+  assert.equal(merged.length, 10);
+  assert.equal(merged[0].quote.USD.price, 10);
+  assert.equal(normalizeTopTen(merged, observedAt).length, 10);
+});
+
+test("merges array-shaped simple-price responses", () => {
+  const listings = tenAssets;
+  const prices = listings.map((item) => ({
+    symbol: item.symbol,
+    quote: { USD: { price: item.quote.USD.price } },
+  }));
+  const merged = mergeListingsWithQuotes(listings, prices);
+  assert.equal(merged[9].quote.USD.price, 19);
+});
+
+test("rejects a missing simple-price quote rather than storing a zero price", () => {
+  assert.throws(() => mergeListingsWithQuotes(tenAssets, {}), /CMC_PRICE_MISSING/);
 });
