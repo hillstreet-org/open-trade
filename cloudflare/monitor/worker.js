@@ -76,12 +76,13 @@ async function getLatest(db) {
 async function triggerIngest(request, env) {
   const authorization = request.headers.get("Authorization") || "";
   const token = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
-  if (!token) return json({ error: "unauthorized" }, 401);
+  if (!token) return json({ error: "unauthorized", reason: "OIDC_TOKEN_MISSING" }, 401);
   try {
     await verifyGitHubActionsOidcToken(token, { audience: "open-trade-monitor", repository: GITHUB_REPOSITORY, owner: GITHUB_OWNER, workflowFile: GITHUB_WORKFLOW_FILE });
   } catch (error) {
-    console.warn("monitor OIDC validation failed", String(error?.message || "unknown"));
-    return json({ error: "unauthorized" }, 401);
+    const reason = String(error?.message || "OIDC_VALIDATION_FAILED");
+    console.warn("monitor OIDC validation failed", reason);
+    return json({ error: "unauthorized", reason }, 401);
   }
   const lastRun = await env.DB.prepare(`SELECT status, observed_at, asset_count, error FROM monitor_runs ORDER BY observed_at DESC LIMIT 1`).first();
   if (shouldSkipIngest(lastRun)) return json({ ok: true, skipped: true, reason: "cooldown", last_run: lastRun }, 202);
