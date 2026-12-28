@@ -4,13 +4,21 @@ function finiteOrNull(value) {
   return Number.isFinite(n) ? n : null;
 }
 
+function usdQuote(asset) {
+  const quote = asset?.quote;
+  if (Array.isArray(quote)) {
+    return quote.find((item) => String(item?.symbol || "").toUpperCase() === "USD") || null;
+  }
+  return quote?.USD || null;
+}
+
 export function normalizeTopTen(data, observedAt) {
   if (!Array.isArray(data) || data.length !== 10) {
     throw new Error("CMC_TOP10_INCOMPLETE");
   }
 
   const rows = data.map((asset) => {
-    const quote = asset?.quote?.USD;
+    const quote = usdQuote(asset);
     const price = finiteOrNull(quote?.price);
     const id = Number(asset?.id);
     const rank = Number(asset?.cmc_rank);

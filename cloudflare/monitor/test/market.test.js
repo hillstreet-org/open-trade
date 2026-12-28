@@ -26,29 +26,41 @@ function asset(id, rank, symbol, price) {
 }
 
 const tenAssets = Array.from({ length: 10 }, (_, i) => asset(i + 1, i + 1, `T${i + 1}`, i + 10));
+const tenAssetsV3 = tenAssets.map(({ quote, ...rest }) => ({
+  ...rest,
+  quote: [{ symbol: "USD", ...quote.USD }],
+}));
 
-test("normalizes exactly ten valid ranked assets into USD snapshots", () => {
-  const rows = normalizeTopTen(tenAssets, observedAt);
+test("normalizes exactly ten valid ranked assets with V3 array-shaped USD quotes", () => {
+  const rows = normalizeTopTen(tenAssetsV3, observedAt);
   assert.equal(rows.length, 10);
   assert.equal(rows[0].cmc_id, 1);
   assert.equal(rows[0].symbol, "T1");
   assert.equal(rows[0].price_usd, 10);
+  assert.equal(rows[0].market_cap_usd, 1000000);
+  assert.equal(rows[0].volume_24h_usd, 25000);
   assert.equal(rows[0].observed_at, observedAt);
 });
 
+test("continues to normalize legacy object-shaped USD quotes", () => {
+  const rows = normalizeTopTen(tenAssets, observedAt);
+  assert.equal(rows.length, 10);
+  assert.equal(rows[0].price_usd, 10);
+});
+
 test("rejects an incomplete top-ten response", () => {
-  assert.throws(() => normalizeTopTen(tenAssets.slice(0, 9), observedAt), /INCOMPLETE/);
+  assert.throws(() => normalizeTopTen(tenAssetsV3.slice(0, 9), observedAt), /INCOMPLETE/);
 });
 
 test("rejects duplicate CoinMarketCap IDs", () => {
-  const duplicate = [...tenAssets];
-  duplicate[9] = asset(1, 10, "DUP", 19);
+  const duplicate = [...tenAssetsV3];
+  duplicate[9] = { ...tenAssetsV3[9], id: 1, cmc_rank: 10, symbol: "DUP" };
   assert.throws(() => normalizeTopTen(duplicate, observedAt), /DUPLICATE/);
 });
 
 test("rejects zero or invalid prices", () => {
-  const invalid = [...tenAssets];
-  invalid[0] = asset(1, 1, "BAD", 0);
+  const invalid = [...tenAssetsV3];
+  invalid[0] = { ...tenAssetsV3[0], quote: [{ symbol: "USD", price: 0 }] };
   assert.throws(() => normalizeTopTen(invalid, observedAt), /DATA_INVALID/);
 });
 
@@ -73,7 +85,6 @@ test("rejects non-zero CoinMarketCap API status", async () => {
   assert.throws(() => assertCmcSuccess({ error_code: 100 }), /CMC_API_100/);
 });
 
-
 test("skips a duplicate ingest inside the cooldown window", async () => {
   const { shouldSkipIngest } = await import("../market.js");
   const now = Date.parse("2026-12-28T12:15:00.000Z");
@@ -86,27 +97,24 @@ test("allows ingest after the cooldown window", async () => {
   assert.equal(shouldSkipIngest({ observed_at: "2026-12-28T12:00:00.000Z" }, now), false);
 });
 
-
 test("merges symbol-keyed public simple-price quotes into top-ten listings", () => {
-  const listings = tenAssets;
-  const prices = Object.fromEntries(listings.map((item) => [item.symbol, {
+  const prices = Object.fromEntries(tenAssets.map((item) => [item.symbol, {
     symbol: item.symbol,
     price: item.quote.USD.price,
     last_updated: observedAt,
   }]));
-  const merged = mergeListingsWithQuotes(listings, prices);
+  const merged = mergeListingsWithQuotes(tenAssets, prices);
   assert.equal(merged.length, 10);
   assert.equal(merged[0].quote.USD.price, 10);
   assert.equal(normalizeTopTen(merged, observedAt).length, 10);
 });
 
 test("merges array-shaped simple-price responses", () => {
-  const listings = tenAssets;
-  const prices = listings.map((item) => ({
+  const prices = tenAssets.map((item) => ({
     symbol: item.symbol,
     quote: { USD: { price: item.quote.USD.price } },
   }));
-  const merged = mergeListingsWithQuotes(listings, prices);
+  const merged = mergeListingsWithQuotes(tenAssets, prices);
   assert.equal(merged[9].quote.USD.price, 19);
 });
 
@@ -114,11 +122,11 @@ test("rejects a missing simple-price quote rather than storing a zero price", ()
   assert.throws(() => mergeListingsWithQuotes(tenAssets, {}), /CMC_PRICE_MISSING/);
 });
 
-test("fetches top ten once and uses USD quotes embedded in the listings response", async () => {
+test("fetches top ten once and uses V3 array-shaped USD quotes embedded in listings", async () => {
   let calls = 0;
   const response = {
     ok: true,
-    json: async () => ({ status: { error_code: 0 }, data: tenAssets }),
+    json: async () => ({ status: { error_code: "0" }, data: tenAssetsV3 }),
   };
   const rows = await fetchCmcTopTen(async (url, options) => {
     calls += 1;
@@ -136,7 +144,7 @@ test("does not call a second price endpoint when listing data is incomplete", as
   let calls = 0;
   await assert.rejects(fetchCmcTopTen(async () => {
     calls += 1;
-    return { ok: true, json: async () => ({ status: { error_code: 0 }, data: tenAssets.slice(0, 9) }) };
+    return { ok: true, json: async () => ({ status: { error_code: 0 }, data: tenAssetsV3.slice(0, 9) }) };
   }, observedAt), /CMC_TOP10_INCOMPLETE/);
   assert.equal(calls, 1);
 });
