@@ -42,6 +42,21 @@ export function normalizeTopTen(data, observedAt) {
   return rows;
 }
 
+export async function fetchCmcTopTen(fetcher = fetch, observedAt = new Date().toISOString()) {
+  const endpoint = "https://pro-api.coinmarketcap.com/public-api/v3/cryptocurrency/listings/latest?start=1&limit=10&convert=USD";
+  const response = await fetcher(endpoint, {
+    headers: { accept: "application/json" },
+    cf: { cacheTtl: 0, cacheEverything: false },
+  });
+  if (!response.ok) throw new Error(`CMC_LISTINGS_HTTP_${response.status}`);
+  const payload = await response.json();
+  assertCmcSuccess(payload?.status);
+  if (!Array.isArray(payload?.data) || payload.data.length !== 10) {
+    throw new Error("CMC_TOP10_INCOMPLETE");
+  }
+  return normalizeTopTen(payload.data, observedAt);
+}
+
 export function deriveHealthStatus(lastRun) {
   if (!lastRun) return "starting";
   return lastRun.status === "ok" ? "ok" : "degraded";
