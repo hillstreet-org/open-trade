@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mergeListingsWithQuotes, normalizeTopTen } from "../market.js";
+import { fetchCmcTopTen, mergeListingsWithQuotes, normalizeTopTen } from "../market.js";
 
 const observedAt = "2026-12-28T12:00:00.000Z";
 
@@ -112,4 +112,31 @@ test("merges array-shaped simple-price responses", () => {
 
 test("rejects a missing simple-price quote rather than storing a zero price", () => {
   assert.throws(() => mergeListingsWithQuotes(tenAssets, {}), /CMC_PRICE_MISSING/);
+});
+
+test("fetches top ten once and uses USD quotes embedded in the listings response", async () => {
+  let calls = 0;
+  const response = {
+    ok: true,
+    json: async () => ({ status: { error_code: 0 }, data: tenAssets }),
+  };
+  const rows = await fetchCmcTopTen(async (url, options) => {
+    calls += 1;
+    assert.match(url, /listings\/latest/);
+    assert.equal(options.headers.accept, "application/json");
+    return response;
+  }, observedAt);
+  assert.equal(calls, 1);
+  assert.equal(rows.length, 10);
+  assert.equal(rows[0].symbol, "T1");
+  assert.equal(rows[0].price_usd, 10);
+});
+
+test("does not call a second price endpoint when listing data is incomplete", async () => {
+  let calls = 0;
+  await assert.rejects(fetchCmcTopTen(async () => {
+    calls += 1;
+    return { ok: true, json: async () => ({ status: { error_code: 0 }, data: tenAssets.slice(0, 9) }) };
+  }, observedAt), /CMC_TOP10_INCOMPLETE/);
+  assert.equal(calls, 1);
 });
