@@ -1,0 +1,13 @@
+name = "open-trade-app"
+compatibility_date = "2024-01-01"
+
+# The dashboard is a static site. PR #186 moved the app from the repo root
+# into binance-trading/, which left the Cloudflare Workers build for
+# open-trade-app with no wrangler config at the repository root. This restores
+# the root config and points the assets directory at the moved public/ folder.
+# There is no Worker script in this repo, so serve the assets directly.
+[assets]
+directory = "./binance-trading/public"
+
+[observability]
+enabled = true
